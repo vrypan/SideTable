@@ -9,6 +9,8 @@ struct MessageRow: View {
     let message: JSONObject
     var editMessage: ((JSONObject, [JSONObject]) -> Void)? = nil
     var focusComposer: () -> Void = {}
+    @State private var appendReader = LiveTextReader()
+    @State private var streamRetry = 0
     @State private var startingThread = false
     @State private var selectedUserProfile: String?
     @State private var showingProfile = false
@@ -21,9 +23,17 @@ struct MessageRow: View {
     private var id: String { message.string("message_id") ?? "" }
     private var sender: JSONObject { message.object("from") }
     private var text: String { message.object("body").string("text") ?? "" }
+    private var appendEmbed: JSONObject? {
+        guard !message.bool("deleted") else { return nil }
+        return message.object("body").objects("embeds").first { $0.string("kind") == "append" }
+    }
+    private var displayedText: String { text + (appendEmbed.map { appendReader.text(for: $0, scope: server.account) } ?? "") }
+    private var streamKey: LiveTextTaskKey {
+        LiveTextTaskKey(embed: appendEmbed ?? [:], account: server.account, active: server.snapshot.phase == .ready && !server.cached, retry: streamRetry)
+    }
     private var displayEmbeds: [JSONObject] {
         let existing = message.object("body").objects("embeds")
-        return existing + localPreviews
+        return existing.filter { $0.string("kind") != "append" } + localPreviews
     }
     private var localPreviews: [JSONObject] {
         let hidden = model.linkPreviews.hidden(server: server.id, account: server.account, message: id)
@@ -37,7 +47,7 @@ struct MessageRow: View {
     private var profile: UserProfile { UserProfile(recorded: sender, store: server.snapshot.store) }
     private var mentionNames: [String: String] {
         let store = server.snapshot.store
-        return Dictionary(uniqueKeysWithValues: MessageMentions.userIDs(in: text).compactMap { id in
+        return Dictionary(uniqueKeysWithValues: MessageMentions.userIDs(in: displayedText).compactMap { id in
             guard store.users[id] != nil || store.aliases[id] != nil else { return nil }
             return (id, store.displayName(["user_id": .string(id)]))
         })
@@ -108,11 +118,32 @@ struct MessageRow: View {
                 if message.bool("deleted") { Text("Message deleted").italic().foregroundStyle(.tertiary) }
                 else {
                     if message.object("body").string("format") == "markdown" {
-                        MarkdownMessageView(source: text, size: model.messageSize, mentionNames: mentionNames, roomNames: server.roomReferenceNames(in: text), endpoint: server.profile.address, reviewLink: { model.receiveLink($0, from: server) }, showMention: { selectedUserProfile = $0 }, emojiStore: server.emojis)
+                        MarkdownMessageView(source: displayedText, size: model.messageSize, mentionNames: mentionNames, roomNames: server.roomReferenceNames(in: displayedText), endpoint: server.profile.address, reviewLink: { model.receiveLink($0, from: server) }, showMention: { selectedUserProfile = $0 }, emojiStore: server.emojis)
                             .id(server.account + "/" + id)
-                    } else { EmojiMessageText(text: MessageTextDisplay.attributed(text, names: mentionNames, roomNames: server.roomReferenceNames(in: text)), size: model.messageSize, store: server.emojis) }
+                    } else { EmojiMessageText(text: MessageTextDisplay.attributed(displayedText, names: mentionNames, roomNames: server.roomReferenceNames(in: displayedText)), size: model.messageSize, store: server.emojis) }
+                    if appendEmbed != nil {
+                        HStack {
+                            Text(appendReader.snapshot.status).font(.caption).foregroundStyle(.secondary)
+                            if appendReader.snapshot.ended {
+                                Button("Reconnect") { streamRetry += 1 }.font(.caption).disabled(server.snapshot.phase != .ready)
+                            }
+                        }
+                    }
                     ForEach(displayEmbeds, id: \.self) { embed in
-                        if embed.string("kind") != "upload", let address = embed.string("url"),
+                        if embed.string("kind") == "terminal", let embedID = embed.string("embed_id") {
+                            Button {
+                                server.terminalWindows.open(server: server, messageID: id, embedID: embedID)
+                            } label: {
+                                HStack {
+                                    Label("Open Terminal", systemImage: "terminal")
+                                    if let title = embed.string("title") { Text(userText: title).foregroundStyle(.secondary) }
+                                    Text(embed.string("output") != nil ? "Finished" : (embed.string("url") == nil ? "Waiting" : "Live"))
+                                        .font(.caption).foregroundStyle(.secondary)
+                                }
+                            }
+                            .help(embed.string("output") != nil ? "Open saved terminal output" : "Open streaming terminal output")
+                            .accessibilityIdentifier("openTerminal-" + embedID)
+                        } else if embed.string("kind") != "upload", let address = embed.string("url"),
                            let preview = ApronLinkPreview(address: address, endpoint: server.profile.address,
                                                          store: server.snapshot.store, serverTitle: server.displayTitle) {
                             ApronLinkPreviewCard(preview: preview, serverTitle: server.displayTitle) {
@@ -155,6 +186,11 @@ struct MessageRow: View {
             .contentShape(Rectangle())
             .accessibilityElement(children: .contain)
             .accessibilityIdentifier("messageRow-" + id)
+            .task(id: streamKey) {
+                if let embed = appendEmbed, let endpoint = URL(string: server.profile.address) {
+                    await appendReader.run(embed: embed, endpoint: endpoint, active: streamKey.active, scope: server.account)
+                }
+            }
             .onHover { hovering in
                 isHovered = hovering
                 if !hovering { showHoverActions = false }
@@ -199,7 +235,7 @@ struct MessageRow: View {
             MessageAction(title: "Copy Link", enabled: link != nil, perform: copyLink),
             MessageAction(title: "View Profile", perform: { showingProfile = true }),
             MessageAction(title: "Copy Text", perform: {
-                NSPasteboard.general.clearContents(); NSPasteboard.general.setString(text, forType: .string)
+                NSPasteboard.general.clearContents(); NSPasteboard.general.setString(displayedText, forType: .string)
             }),
             MessageAction(title: "View Source", perform: { showingSource = true })
         ]

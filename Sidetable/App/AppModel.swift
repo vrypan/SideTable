@@ -343,6 +343,7 @@ final class AppModel {
             let priorPhase = server.snapshot.phase
             if let new = value.you.string("user_id") {
                 if (server.connectedAccount ?? server.profile.accountID) != new {
+                    server.terminalWindows.closeAll()
                     server.emojiEdits.reset(); server.uploads.reset(); server.avatars.reset(); server.emojis.reset(); self.attention.remove(server: server.id); server.files = [:]; server.roomLoads = [:]; server.unread = [:]; server.liveMessageCounts = [:]
                 }
                 server.connectedAccount = new
@@ -680,6 +681,7 @@ final class AppModel {
     func signOut(_ server: ServerModel) {
         guard !preview else { return }
         workspace.cancelLocationRestoration(server: server.id)
+        server.terminalWindows.closeAll()
         server.connection.stop()
         // Keep the token so the sign-in screen can offer to continue as this
         // account. Guest identities are not kept.

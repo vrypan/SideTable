@@ -31,6 +31,7 @@ final class ServerModel: Identifiable {
     let uploads = UploadCoordinator()
     let emojiEdits: EmojiEditQueue
     let avatars = AvatarCache()
+    let terminalWindows = TerminalWindows()
     var pending: [PendingMessage] { uploads.messages }
     var unread: [String: Int] = [:]
     var liveMessageCounts: [String: Int] = [:]

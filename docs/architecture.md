@@ -53,3 +53,12 @@ Markdown parsing also prepares display groups: consecutive unquoted paragraphs a
 Markdown image nodes render as separate cards in source order, preserving quote/list context and surrounding text. Explicit or trusted-domain loading uses an ephemeral, credential-free session with redirects disabled, an 8 MiB response limit, and ImageIO downsampling. Images are held only in the card's transient state. Code spans and blocks remain literal; unsupported image URLs remain visible without a load action.
 
 Trusted media domains are normalized exact hostnames stored in app preferences and shared across accounts. Image cards and Settings observe the same preference, so changes update visible cards immediately. Removing trust cancels an automatic load in progress; already decoded images remain visible. Requests still refuse redirects and retain the same download/decoding bounds.
+
+
+## Live text and terminal output
+
+`LiveUTF8Decoder`, `AppendText`, and `TerminalScreen` in ApronCore are bounded, value-semantic stream reducers. UTF-8 decoding carries incomplete sequences across chunks and retains BOM scalars. Append controls remove Unicode scalars or reset only the streamed suffix. The passive terminal parser consumes ANSI/ECMA-48 sequences incrementally and renders common cursor, erase, and SGR operations on an 80×40 screen; unsupported functions and control strings have no external effects.
+
+`LiveTextReader` owns a cancellable, ephemeral HTTP session per visible append or opened terminal. A serial URLSession delegate validates responses and reduces chunks off the main actor, emitting replaceable snapshots. The main-actor consumer updates at most ten times per second and always accepts the final snapshot. The response queue retains only the latest snapshot, while the reducer processes all bytes in order. Failed/ended reads keep their content until the WebSocket record replaces it. Live data is transient and never written into message records or disk history.
+
+Each `ServerModel` owns `TerminalWindows`, keyed by message and embed IDs. Reopening an embed focuses its window. The content observes authoritative records, cancels downloads when removed, and clears output for deleted embeds. Closing a window releases its view/task; sign-out and account changes close all windows.

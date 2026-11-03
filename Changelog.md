@@ -1,5 +1,12 @@
 # Changelog
 
+## Unreleased
+
+### Added
+
+- Display streaming append text inline, including Markdown and live text corrections.
+- Open terminal embeds in separate, read-only windows with ANSI colors and cursor updates, for both live streams and saved output. Include stream status, reconnect, and Copy Output controls.
+
 ## 0.5.2 — 2026-11-01
 
 ### Added

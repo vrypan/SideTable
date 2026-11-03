@@ -5,20 +5,28 @@
 `PROTOCOL.md` is the unmodified upstream specification reviewed for this implementation:
 
 - Repository: https://github.com/shazow/apron
-- Revision: `24b36eaba4ea1c6910b16fe43cbb26faab104b77`
-- Protocol version: 10; reviewed 2026-11-01. Upstream document updated 2026-10-30.
-- Previous reviewed revision: `b8f2b263a25f63deca549c6cd4740b41306ce7eb` (2026-10-29). Earlier changes are recorded below and in [the v9 migration](../plans/010-protocol-v9.md).
-- License: CC0-1.0 for `PROTOCOL.md`; the upstream MIT license for `EXTENSIONS.md` is reproduced in [third-party notices](../THIRD_PARTY_NOTICES.md). The 19 replay fixtures use the same revision, with their license recorded in [third-party notices](../THIRD_PARTY_NOTICES.md).
+- Revision: `23636cc4dec5f1b8ef00c0c4768c7f383db4001e`
+- Protocol version: 10; streaming review 2026-11-03. Upstream document updated 2026-10-30.
+- Previous reviewed revision: `24b36eaba4ea1c6910b16fe43cbb26faab104b77` (2026-11-01). Earlier changes are recorded below and in [the v9 migration](../plans/010-protocol-v9.md).
+- License: CC0-1.0 for `PROTOCOL.md`; the upstream MIT license for `EXTENSIONS.md` is reproduced in [third-party notices](../THIRD_PARTY_NOTICES.md). The extension snapshot and 19 replay fixtures remain at `24b36eaba4ea1c6910b16fe43cbb26faab104b77`, with fixture licenses recorded in [third-party notices](../THIRD_PARTY_NOTICES.md).
 
-## Changes since the previous review
+## Streaming display (2026-11-03)
 
-Reviewed the v10 protocol, history, schema, extensions, and all 19 replay fixtures at the pinned revision.
+Reviewed the streaming changes through `23636cc4`: embeds wait without a URL until the writer starts, then acquire a live URL; writer disconnect ends the text. SideTable renders append text inline after `body.text`, preserving Markdown and applying scalar backspace/form-feed edits only to streamed text. Terminal embeds open a separate, read-only 80×40 output window supporting ANSI colors, attributes, cursor movement, erasure, and scrolling. Saved `output` replaces the live screen from its initial state. Unknown control functions are discarded; no terminal function changes the app or clipboard.
+
+Live GETs use only the chat server's HTTP(S) origin, without cookies, credentials, caches, or redirects. Reconnect responses replace the displayed stream rather than duplicating its prefix. EOF and failure retain displayed content pending the authoritative message snapshot. The waiting state, cancellation, account isolation, malformed UTF-8, and terminal controls have regression coverage. Stream writing is not implemented.
+
+Other changes in this snapshot clarify upload responses and compatibility warnings (existing behavior). The recommendation to preserve first-appearance reaction order is not yet implemented; reaction chips remain sorted.
+
+## Earlier review: v10 at `24b36eab`
+
+Reviewed the v10 protocol, history, schema, extensions, and all 19 replay fixtures at `24b36eaba4ea1c6910b16fe43cbb26faab104b77`.
 
 | Upstream change | SideTable implementation |
 | --- | --- |
 | Wire version 10 | Versions 8–10 are reviewed. Other positive numeric versions continue with a compatibility warning, once per server/version per app session. Browser sign-in remains available on v9 and newer when advertised. |
-| `embed:stream` replaced by `embed:append` and `embed:terminal` | Live reading/writing and terminal emulation remain unsupported. Preserve records and use unsupported-embed cards; completed append text appears through ordinary message replacement. Replay coverage verifies live/history convergence and retained terminal output. |
-| Unknown embed fallback | Use OpenGraph when present; otherwise show the kind, title, and safe URL link. Do not download unsupported embeds as files or interpret terminal controls. |
+| `embed:stream` replaced by `embed:append` and `embed:terminal` | Live append display and passive terminal output windows are supported as described above. Completed append text uses the authoritative message replacement; completed terminal output renders from its saved record. Sending streams remains unsupported. |
+| Unknown embed fallback | Use OpenGraph when present; otherwise show the kind, title, and safe URL link. Do not download unknown embeds as files; terminal control handling is confined to the supported terminal renderer. |
 | Stale embed IDs rejected on save | Preserve embed IDs on edits; existing changed-message validation rejects a draft after append completion. Server errors remain visible without retrying the save. Removing append/terminal embeds warns about removing hosted content. |
 | `@&role` convention | Expand typed role mentions to known current room members with matching roles, on sends and edits. Incomplete member listings cannot resolve members the client does not know. No role completion UI is added. |
 | Passkey RP ID validation | Native WebAuthn remains unsupported; browser sign-in can use website passkeys. |
@@ -66,7 +74,7 @@ One upstream change, [shazow/apron#99](https://github.com/shazow/apron/pull/99),
 
 ## Scope
 
-The snapshot records the reviewed specification, not a claim that every optional capability is implemented. Native WebAuthn, push registration, RTC, and the experimental actions extension remain outside this update. External sign-in supports a native `sidetable://signin` return URL with client-generated state, plus browser code entry. Servers must allow this native callback; explicit rejection of redirect proposals falls back to code entry. Matching callbacks approve with `external` on the original session, ignoring the callback’s `server` field. Missing, stale, or unknown state on this reserved native callback is rejected. Unsolicited HTTPS token links require explicit review and use the `token` scheme. Reviewed wire versions are 8, 9, and 10. Older and newer versions are allowed with a warning; malformed or missing version announcements are rejected. Live append/terminal rendering and sending remain outside this update.
+The snapshot records the reviewed specification, not a claim that every optional capability is implemented. Native WebAuthn, push registration, RTC, and the experimental actions extension remain outside this update. External sign-in supports a native `sidetable://signin` return URL with client-generated state, plus browser code entry. Servers must allow this native callback; explicit rejection of redirect proposals falls back to code entry. Matching callbacks approve with `external` on the original session, ignoring the callback’s `server` field. Missing, stale, or unknown state on this reserved native callback is rejected. Unsolicited HTTPS token links require explicit review and use the `token` scheme. Reviewed wire versions are 8, 9, and 10. Older and newer versions are allowed with a warning; malformed or missing version announcements are rejected. Sending append/terminal streams remains unsupported.
 
 ## Future updates
 

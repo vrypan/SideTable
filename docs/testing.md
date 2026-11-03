@@ -126,7 +126,7 @@ For isolated room layout screenshots, run the built app with `--preview --render
 
 ## Reference-server compatibility
 
-The reviewed protocol is saved verbatim in [PROTOCOL.md](../PROTOCOL.md), at revision [`24b36eab`](https://github.com/shazow/apron/blob/24b36eaba4ea1c6910b16fe43cbb26faab104b77/PROTOCOL.md) (v10, reviewed 2026-11-01), alongside [the extension definitions](../EXTENSIONS.md). All 19 replay fixtures are pinned to that revision, including live-text completion. See [the compatibility record](protocol.md) for implemented changes and unsupported optional features. Previously recorded v9 integration used reference server `cfcd12a4cf60e072fe71feea244ef95b929b5f11`; earlier v8 checks used `067083815be6b113e7d35f6569fa35dee0052fd5`. From its checkout:
+The reviewed protocol is saved verbatim in [PROTOCOL.md](../PROTOCOL.md), at revision [`23636cc4`](https://github.com/shazow/apron/blob/23636cc4dec5f1b8ef00c0c4768c7f383db4001e/PROTOCOL.md) (v10, streaming reviewed 2026-11-03), alongside [the extension definitions](../EXTENSIONS.md). The extension snapshot and all 19 replay fixtures remain pinned to `24b36eab`, including live-text completion. See [the compatibility record](protocol.md) for implemented changes and unsupported optional features. Previously recorded v9 integration used reference server `cfcd12a4cf60e072fe71feea244ef95b929b5f11`; earlier v8 checks used `067083815be6b113e7d35f6569fa35dee0052fd5`. From its checkout:
 
 ```sh
 go run ./cmd/aprond --addr 127.0.0.1:8080 --store memory
@@ -169,3 +169,10 @@ Full conversation-panel tests restore a saved latest-message position and switch
 The main preview renderer includes native window chrome. Hosted title tests verify that room/thread selection and membership changes update the title, and that the navigation title reaches an actual NSWindow. Conversation search and room details are available through sidebar context menus; Command-F remains available.
 
 Use `--render-preview /tmp/external-thumbnail.png --preview-external-thumbnail` to inspect the external-thumbnail consent controls inside a link card. Add `-trustedMediaDomains i.ytimg.com` to load the example YouTube thumbnail for that process only, without changing saved preferences.
+
+
+## Streaming display verification
+
+Core tests cover split/malformed UTF-8, append corrections, ANSI cursor/erase/color handling, bounded screens, and discarded OSC/DCS controls. Hosted tests use a local URLProtocol fixture with the protocol-required `nosniff` header to exercise incremental HTTP delivery, interrupted responses, replay replacement, cancellation, origin restrictions, final snapshots, account isolation, and terminal window lifecycle.
+
+To render a saved ANSI output file without connecting, set `TEST_RUNNER_SIDETABLE_TERMINAL_PREVIEW=/absolute/path/to/output.txt` and run the hosted `renderTerminalPreview()` test. It prints `TERMINAL_PREVIEW` followed by the PNG path. The linked public terminal example (message `1793551647074`) was retrieved using read-only guest history and used for visual verification; no public messages or stream uploads were created.
