@@ -7,15 +7,17 @@ struct UserProfileButton<Label: View>: View {
     @Bindable var server: ServerModel
     let recorded: JSONObject
     var hoverText: String = "View profile"
+    var presentedName: String? = nil
+    var presentedAccount: String? = nil
     @ViewBuilder var label: () -> Label
     @State private var showing = false
     var body: some View {
         Button { showing = true } label: { label() }
             .buttonStyle(.plain)
             .help(hoverText)
-            .accessibilityLabel("View profile for \(UserProfile(recorded: recorded, store: server.snapshot.store).name)")
+            .accessibilityLabel("View profile for \(presentedName ?? UserProfile(recorded: recorded, store: server.snapshot.store).name)")
             .sheet(isPresented: $showing) { UserProfileView(model: model, server: server, recorded: recorded) }
-            .onChange(of: server.account) { showing = false }
+            .onChange(of: presentedAccount ?? server.account) { showing = false }
             .onChange(of: server.id) { showing = false }
     }
 }

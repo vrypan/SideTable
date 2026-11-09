@@ -77,7 +77,7 @@ private func benchmarkEmbeds(_ index: Int) -> [JSONValue] {
     let server: ServerModel
     let messages: [JSONObject]
     var body: some View {
-        // Mirrors the transcript: rows are created lazily and rebuilt after scrolling away.
+        // Lazy renderer control; the production transcript uses an eager stack.
         ScrollView {
             LazyVStack(alignment: .leading, spacing: 0) {
                 ForEach(messages, id: \.messageIdentity) { MessageRow(model: model, server: server, message: $0) }
@@ -538,4 +538,225 @@ func renderBenchmarkMergedMarkdownComparison(width: Double) async throws {
     let destination = FileManager.default.temporaryDirectory.appendingPathComponent("sidetable-markdown-\(Int(width)).png")
     try data.write(to: destination)
     print("MARKDOWN_COMPARISON \(destination.path)")
+}
+
+/// Profiles the production eager transcript, not BenchmarkTranscript's lazy control.
+/// Local synthetic records only. Step times include a 1 ms scheduler yield and are
+/// work-per-scroll-step measurements, not display-frame or trackpad latency measurements.
+@MainActor @Test(.enabled(if: benchmarkEnabled), arguments: [30, 150], ["plain", "mixed", "gfm"])
+func renderBenchmarkProductionScrolling(count: Int, corpus: String) async throws {
+    let environment = ProcessInfo.processInfo.environment
+    if let selected = environment["SIDETABLE_SCROLL_CORPUS"], selected != corpus { return }
+    if let selected = environment["SIDETABLE_SCROLL_ROWS"].flatMap(Int.init), selected != count { return }
+    let root = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString)
+    defer { try? FileManager.default.removeItem(at: root) }
+    RenderProfile.enabled = true
+    defer { RenderProfile.enabled = false; RenderProfile.reset() }
+    let model = AppModel(storage: LocalStorage(directory: root), connectOnLaunch: false)
+    let server = benchmarkServer(count: count, corpus: .mixed)
+    if corpus != "mixed" {
+        for var message in server.snapshot.store.timeline("general") {
+            let id = message.string("message_id") ?? ""
+            message["body"] = corpus == "plain"
+                ? .object(["text": .string("Message \(id): a short plain-text conversation with enough words to wrap at this window width.")])
+                : .object(["format": .string("markdown"), "text": .string("""
+                ## Checklist \(id)
+                - [x] First task
+                - [ ] Second task
+                  - [ ] Nested task
+
+                | Item | Status | Count |
+                | :--- | :---: | ---: |
+                | **Build** | Ready | 12 |
+                | Review | Pending | 3 |
+                """)])
+            message["log_id"] = .string(String((message.logID("log_id") ?? 0) + 1_000_000))
+            server.snapshot.store.installMessage(message)
+        }
+    }
+    model.servers = [server]; model.selectedServer = server.id
+    let messages = server.snapshot.store.timeline("general")
+    model.viewedMessages[DraftKey(server: server.id, account: server.account, room: "general")] = messages.first?.string("message_id")
+    let window = NSWindow(contentRect: CGRect(x: 0, y: 0, width: 700, height: 800), styleMask: [.titled], backing: .buffered, defer: false)
+    window.isReleasedWhenClosed = false
+    defer { window.contentView = nil; window.close() }
+    RenderProfile.reset()
+    let opening = ContinuousClock.now
+    let host = NSHostingView(rootView: ConversationView(model: model, server: server, room: "general", isThread: false))
+    window.contentView = host; window.makeKeyAndOrderFront(nil)
+    for _ in 0..<15 { host.layoutSubtreeIfNeeded(); try await Task.sleep(for: .milliseconds(10)) }
+    var pending: [NSView] = [host]
+    var anchors: [TranscriptMessageAnchor.Anchor] = []
+    var textViews = 0
+    while let view = pending.popLast() {
+        if let anchor = view as? TranscriptMessageAnchor.Anchor { anchors.append(anchor) }
+        if view is MessageTextView { textViews += 1 }
+        pending.append(contentsOf: view.subviews)
+    }
+    let scroll = try #require(anchors.first?.enclosingScrollView)
+    try #require(anchors.count == count)
+    print("SCROLL setup pid=\(ProcessInfo.processInfo.processIdentifier) corpus=\(corpus) rows=\(count) textViews=\(textViews) elapsed=\(milliseconds(opening.duration(to: .now)))ms \(RenderProfile.report)")
+    func summary(_ values: [Double]) -> String {
+        let sorted = values.sorted()
+        return String(format: "median=%.2fms p90=%.2fms max=%.2fms over16=%d/%d", sorted[sorted.count / 2], sorted[sorted.count * 9 / 10], sorted.last ?? 0, sorted.filter { $0 > 16.67 }.count, sorted.count)
+    }
+    NotificationCenter.default.post(name: NSScrollView.willStartLiveScrollNotification, object: scroll)
+    for phase in ["scroll", "unrelatedUpdates"] {
+        RenderProfile.reset()
+        if let selected = environment["SIDETABLE_SCROLL_PHASE"], selected != phase { continue }
+        let steps = max(4, Int(environment["SIDETABLE_SCROLL_STEPS"] ?? "") ?? 60)
+        var wall: [Double] = [], cpu: [Double] = []
+        for step in 0..<steps {
+            let start = ContinuousClock.now
+            let startCPU = threadCPUMilliseconds()
+            if phase == "unrelatedUpdates" {
+                let id = String(1_900_000_100_000 + step)
+                server.snapshot.store.installMessage(["message_id": .string(id), "log_id": .string(id), "room_id": .string("elsewhere"),
+                    "from": .object(["user_id": .string("ben")]), "body": .object(["text": .string("Elsewhere \(step)")])])
+            }
+            let height = max(0, (scroll.documentView?.bounds.height ?? 0) - scroll.contentView.bounds.height)
+            let half = steps / 2
+            let fraction = Double(step < half ? step : steps - 1 - step) / Double(max(1, half - 1))
+            scroll.contentView.scroll(to: CGPoint(x: 0, y: height * fraction))
+            scroll.reflectScrolledClipView(scroll.contentView)
+            host.layoutSubtreeIfNeeded()
+            try await Task.sleep(for: .milliseconds(1))
+            host.layoutSubtreeIfNeeded()
+            cpu.append(threadCPUMilliseconds() - startCPU)
+            wall.append(milliseconds(start.duration(to: .now)))
+        }
+        print("SCROLL phase=\(phase) corpus=\(corpus) rows=\(count) wall \(summary(wall)) cpu \(summary(cpu)) \(RenderProfile.report)")
+    }
+    NotificationCenter.default.post(name: NSScrollView.didEndLiveScrollNotification, object: scroll)
+}
+
+@MainActor @Test func unrelatedArrivalsDoNotReevaluateDisplayedMessageRows() async throws {
+    RenderProfile.enabled = true
+    defer { RenderProfile.enabled = false; RenderProfile.reset() }
+    let root = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString)
+    defer { try? FileManager.default.removeItem(at: root) }
+    let model = AppModel(storage: LocalStorage(directory: root), connectOnLaunch: false)
+    let server = benchmarkServer(count: 3, corpus: .mixed)
+    model.servers = [server]; model.selectedServer = server.id
+    let window = NSWindow(contentRect: CGRect(x: 0, y: 0, width: 700, height: 800), styleMask: [.titled], backing: .buffered, defer: false)
+    window.isReleasedWhenClosed = false
+    defer { window.contentView = nil; window.close() }
+    let host = NSHostingView(rootView: ConversationView(model: model, server: server, room: "general", isThread: false))
+    window.contentView = host
+    func settle() async throws {
+        for _ in 0..<20 { host.layoutSubtreeIfNeeded(); try await Task.sleep(for: .milliseconds(10)) }
+    }
+    try await settle()
+    try #require((RenderProfile.counts["rowBody"] ?? 0) >= 3)
+    RenderProfile.reset()
+    for step in 0..<3 {
+        let id = String(1_900_000_100_000 + step)
+        server.snapshot.store.installMessage(["message_id": .string(id), "log_id": .string(id), "room_id": .string("elsewhere"),
+            "from": .object(["user_id": .string("ben")]), "body": .object(["text": .string("Elsewhere")])])
+        try await settle()
+    }
+    #expect(RenderProfile.counts["rowBody", default: 0] == 0)
+    #expect(RenderProfile.counts["textContentChanged", default: 0] == 0)
+    #expect(RenderProfile.counts["conversationBody", default: 0] > 0, "Exercise real parent updates, not an inert test wrapper")
+    RenderProfile.reset()
+    var edited = try #require(server.snapshot.store.timeline("general").last)
+    edited["log_id"] = .string("1900000200000")
+    edited["body"] = .object(["text": .string("Changed visible message")])
+    server.snapshot.store.installMessage(edited)
+    try await settle()
+    #expect(RenderProfile.counts["rowBody", default: 0] == 1)
+    #expect(RenderProfile.counts["textContentChanged", default: 0] > 0)
+    RenderProfile.reset()
+    let firstID = try #require(server.snapshot.store.timeline("general").first?.string("message_id"))
+    server.snapshot.store.reactions[RecordKey(firstID, "ben")] = ["from": .object(["user_id": .string("ben")]), "emojis": .array([.string("👍")])]
+    try await settle()
+    #expect(RenderProfile.counts["rowBody", default: 0] == 1, "A reaction should refresh only its message")
+    RenderProfile.reset()
+    let incomingID = "1900000300000"
+    server.snapshot.store.installMessage(["message_id": .string(incomingID), "log_id": .string(incomingID), "room_id": .string("general"),
+        "from": .object(["user_id": .string("ben")]), "body": .object(["text": .string("New in this room")])])
+    try await settle()
+    #expect(RenderProfile.counts["rowBody", default: 0] == 1, "Only the arriving row needs rendering")
+    RenderProfile.reset()
+    model.messageSize += 1
+    try await settle()
+    #expect(RenderProfile.counts["rowBody", default: 0] >= 3, "Equality must not suppress observed display settings")
+}
+
+@MainActor @Test func rowPresentationTracksDependenciesWithoutRetainingUnrelatedHistory() throws {
+    let server = benchmarkServer(count: 3, corpus: .mixed)
+    server.snapshot.server["capabilities"] = .array(["rooms", "edit", "ext:editors", "activity", "reactions", "ext:media"].map(JSONValue.string))
+    var message = try #require(server.snapshot.store.timeline("general").first)
+    let target = try #require(server.snapshot.store.timeline("general").last?.string("message_id"))
+    let reply = try #require(server.snapshot.store.timeline("general").dropFirst().first?.string("message_id"))
+    message["reply_to"] = .object(["message_id": .string(reply)])
+    var body = message.object("body")
+    body["text"] = .string("See #general @ben and apron:?room=general&message=\(target)")
+    message["body"] = .object(body)
+    let original = MessageRowPresentation(server: server, message: message)
+    #expect(original.snapshot.store.messages.count == 3)
+    func changed(_ mutate: (inout SessionSnapshot) -> Void) {
+        let saved = server.snapshot
+        mutate(&server.snapshot)
+        #expect(MessageRowPresentation(server: server, message: message) != original)
+        server.snapshot = saved
+    }
+    changed { $0.store.users["ben"]?["name"] = .string("Renamed") }
+    changed { $0.store.aliases["ben"] = "cy" }
+    changed { $0.store.rooms["general"]?["title"] = .string("Renamed room") }
+    changed { $0.store.messages[target]?["body"] = .object(["text": .string("Updated reference")]) }
+    changed { $0.store.messages.removeValue(forKey: target) }
+    changed { $0.phase = .disconnected }
+    changed { $0.server["capabilities"] = .array([]) }
+    changed { $0.you["user_id"] = .string("ben") }
+    changed { $0.server["ext"] = .object(["media": .object(["origins": .array([.string("https://media.example")])])]) }
+    let id = try #require(message.string("message_id"))
+    changed { $0.readReceipts["general"] = ["ben": 1_900_000_000_002] }
+    changed { $0.store.reactions[RecordKey(id, "ben")] = ["from": .object(["user_id": .string("ben")]), "emojis": .array([.string("👍")])] }
+    server.snapshot.store.messages["unrelated"] = ["message_id": .string("unrelated"), "room_id": .string("elsewhere")]
+    server.snapshot.readReceipts["elsewhere"] = ["ben": 1_900_000_000_002]
+    #expect(MessageRowPresentation(server: server, message: message) == original)
+}
+
+@MainActor @Test func linkedMessageNavigationExpandsHistoryAndWorksAfterResizing() async throws {
+    let root = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString)
+    defer { try? FileManager.default.removeItem(at: root) }
+    let model = AppModel(storage: LocalStorage(directory: root), connectOnLaunch: false)
+    let server = benchmarkServer(count: 150, corpus: .mixed)
+    model.servers = [server]; model.selectedServer = server.id
+    let messages = server.snapshot.store.timeline("general")
+    let window = NSWindow(contentRect: CGRect(x: 0, y: 0, width: 700, height: 800), styleMask: [.titled, .resizable], backing: .buffered, defer: false)
+    window.isReleasedWhenClosed = false
+    defer { window.contentView = nil; window.close() }
+    let host = NSHostingView(rootView: ConversationView(model: model, server: server, room: "general", isThread: false))
+    window.contentView = host
+    func visible(_ id: String) -> Bool {
+        var pending: [NSView] = [host]
+        while let view = pending.popLast() {
+            if let anchor = view as? TranscriptMessageAnchor.Anchor, anchor.messageID == id,
+               let scroll = anchor.enclosingScrollView, let document = scroll.documentView,
+               anchor.convert(anchor.bounds, to: document).intersects(scroll.documentVisibleRect) { return true }
+            pending.append(contentsOf: view.subviews)
+        }
+        return false
+    }
+    func waitFor(_ id: String) async throws {
+        let deadline = ContinuousClock.now.advanced(by: .seconds(5))
+        repeat {
+            host.layoutSubtreeIfNeeded()
+            try await Task.sleep(for: .milliseconds(20))
+            if visible(id) { return }
+        } while ContinuousClock.now < deadline
+        #expect(visible(id), "Message \(id) must be materialized and visible after navigation")
+    }
+    try await waitFor(try #require(messages.last?.string("message_id")))
+    for index in [10, 70, 149] {
+        let id = try #require(messages[index].string("message_id"))
+        model.linkedMessage = AppModel.LinkMessage(server: server.id, room: "general", message: id)
+        try await waitFor(id)
+        window.setContentSize(NSSize(width: index == 70 ? 480 : 700, height: 680))
+        host.layoutSubtreeIfNeeded()
+        model.linkedMessage = AppModel.LinkMessage(server: server.id, room: "general", message: id)
+        try await waitFor(id)
+    }
 }

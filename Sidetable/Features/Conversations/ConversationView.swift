@@ -221,7 +221,7 @@ struct ConversationView: View {
                     // Include the trailing inset in the target so SwiftUI reaches
                     // the document's actual end without a native offset correction.
                     Color.clear.frame(height: 15).id("bottom")
-                }.scrollTargetLayout().padding(.top, 14)
+                }.padding(.top, 14)
                     .background(TranscriptScrollObserver(request: transcriptState.scrollRequest, scrollToLatest: { proxy.scrollTo("bottom", anchor: .bottom) }, diagnosticServer: server.id, diagnosticRoom: room, layoutReady: {
                         model.navigationTiming.mark(.firstLayout, server: server.id, room: room)
                     }, positionReported: {

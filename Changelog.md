@@ -13,6 +13,8 @@
 
 ### Fixed
 
+- Improve transcript scrolling by removing unnecessary scroll-target registration. Keep unchanged message rows from re-rendering when other messages arrive, while preserving updates to edits, reactions, profiles, references, and permissions.
+
 - Resume rate-limited history reads from the refused page, preserving recovered pages and buffered live messages. Cancel cooldown waits on disconnect.
 - Allow explicit mentions through room mutes while retaining global mute and Do Not Disturb behavior.
 

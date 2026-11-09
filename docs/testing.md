@@ -176,3 +176,53 @@ Use `--render-preview /tmp/external-thumbnail.png --preview-external-thumbnail` 
 Core tests cover split/malformed UTF-8, append corrections, ANSI cursor/erase/color handling, bounded screens, and discarded OSC/DCS controls. Hosted tests use a local URLProtocol fixture with the protocol-required `nosniff` header to exercise incremental HTTP delivery, interrupted responses, replay replacement, cancellation, origin restrictions, final snapshots, account isolation, and terminal window lifecycle.
 
 To render a saved ANSI output file without connecting, set `TEST_RUNNER_SIDETABLE_TERMINAL_PREVIEW=/absolute/path/to/output.txt` and run the hosted `renderTerminalPreview()` test. It prints `TERMINAL_PREVIEW` followed by the PNG path. The linked public terminal example (message `1793551647074`) was retrieved using read-only guest history and used for visual verification; no public messages or stream uploads were created.
+
+## Production scrolling profile (2026-11-09)
+
+The opt-in `renderBenchmarkProductionScrolling(count:corpus:)` test hosts the actual `ConversationView`, rather than the older lazy-stack control. It restores the first message to materialize all 30 or 150 rows, checks that every expected row exists, and sweeps the transcript down and back in 60 normalized steps. Each step moves the native clip view, settles layout, yields for 1 ms, and settles again. A second sweep inserts one message in another room per step. Fixtures use isolated storage and no session; remote embed images remain blocked.
+
+```sh
+TEST_RUNNER_SIDETABLE_BENCHMARK=1 xcodebuild -project Sidetable.xcodeproj -scheme Sidetable \
+  -derivedDataPath build -destination 'platform=macOS' CODE_SIGN_IDENTITY=- SWIFT_OPTIMIZATION_LEVEL=-O \
+  '-only-testing:SidetableTests/renderBenchmarkProductionScrolling(count:corpus:)' test
+```
+
+Optional `TEST_RUNNER_SIDETABLE_SCROLL_CORPUS` selects `plain`, `mixed`, or `gfm`; `TEST_RUNNER_SIDETABLE_SCROLL_ROWS` selects 30 or 150; `TEST_RUNNER_SIDETABLE_SCROLL_PHASE` selects `scroll` or `unrelatedUpdates`; `TEST_RUNNER_SIDETABLE_SCROLL_STEPS` changes the default 60 steps. `SCROLL` output reports wall and main-thread CPU distributions, text-view counts, and existing render counters. Setup elapsed time includes explicit settling sleeps and is not a first-layout latency metric.
+
+Baseline: commit `6d24a6e`, arm64, macOS 27.0.1, Debug configuration with Swift `-O`, main-thread checker enabled. Median wall milliseconds per step:
+
+| Corpus | Materialized messages | Native text views | Scroll only | Scroll + unrelated arrival |
+| --- | ---: | ---: | ---: | ---: |
+| Plain text | 30 | 30 | 3.91 | 25.81 |
+| Mixed Markdown/embeds | 30 | 66 | 6.01 | 51.83 |
+| Tasks + table in every message | 30 | 390 | 12.57 | 70.64 |
+| Plain text | 150 | 150 | 15.27 | 131.18 |
+| Mixed Markdown/embeds | 150 | 330 | 30.20 | 263.22 |
+| Tasks + table in every message | 150 | 1950 | 63.40 | 375.71 |
+
+These are synthetic work-per-step measurements, not measured display FPS or trackpad latency. Steps span a different distance for each document height. The 1 ms yield, explicit layout settling, hosted-test instrumentation, and current machine load affect timings. The update phase is a stress test, with one unrelated arrival per step, not an estimate of ordinary server traffic. No browser comparison, video/animated media, or network latency was measured. GFM is deliberately table-heavy. A regular unoptimized Debug comparison showed the same scaling: 7.60/53.80 ms for 30 mixed rows and 30.61/276.38 ms for 150 mixed rows (scroll/updates).
+
+Evidence and recommended order:
+
+1. **Isolate row observations from the whole server snapshot.** Sixty unrelated arrivals triggered 1,800 row-body evaluations with 30 rows and 9,000 with 150 rows. `ServerModel.snapshot` is one observed value; rows and their derived properties read it directly. Introduce stable room/row presentation state and publish only changed values. Preserve changes to author profiles, mentions, reactions, capabilities, read receipts, media policy, and editing permissions. Add a deterministic regression that an unrelated-room arrival does not reevaluate unchanged row bodies; keep timing comparisons opt-in.
+2. **Bound the live transcript hierarchy.** The eager stack retains all displayed rows. Plain scrolling had almost no row-body reevaluation but still scaled steeply with row/view count. A separate five-second `sample` capture of 150 mixed rows showed substantial AppKit layout and SwiftUI AttributeGraph update/dirty-propagation work, including focus-preference reduction. Sampled-run timings were excluded from the table. Prototype reusable viewport rows with measured heights and stable message anchors; an AppKit table/collection view is a candidate, not yet a proven fix. Saved-position restoration, latest-message following, history prepends, resizing, selection, and accessibility must remain correct.
+3. **Reduce task/table view counts after the above.** This GFM fixture creates 13 native text views per message (heading, three tasks, nine table cells). Preserve accessible checkbox interaction, column alignment, links, images, and selection while investigating grouping or a specialized renderer. This is a multiplier of the hierarchy problem, not evidence that Markdown parsing is the main bottleneck.
+
+Do not prioritize more text-measurement caching on this evidence. Across all 60 mixed/150 unrelated-update steps, instrumented text measurement totaled about 66 ms and text updates about 5 ms; median CPU per individual step was about 263 ms. Those counters are inclusive and should not be added to estimate exclusive CPU usage. Existing text caches are effective; most cost lies elsewhere in view update/layout.
+
+A reversible experiment removed only the transcript's `.scrollTargetLayout()` registration. With 150 mixed rows, the optimized baseline / experiment / restored-control medians were 30.20 / 26.53 / 29.45 ms for scrolling, and 263.22 / 234.85 / 289.74 ms with unrelated updates. The existing saved-position/room-switch regression passed all four argument combinations during the experiment. This suggests a modest improvement worth a focused change, but does not solve either large-history scrolling or snapshot fan-out. Validate linked-message jumps, latest following, history prepends, and keyboard/accessibility navigation before shipping it. Production source was restored; only the benchmark and this report remain changed. The final restored-control benchmark passed.
+
+### Implemented follow-up
+
+The scroll-target removal is now retained, and message rows have an equatable presentation boundary. Unrelated records are excluded from each row’s history dependencies. Profile-button labels use the same presentation data instead of independently observing the entire server snapshot; opened profile sheets still read live state.
+
+With the same optimized mixed-message benchmark, the combined changes produced:
+
+| Materialized rows | Baseline scroll | Updated scroll | Baseline with unrelated updates | Updated with unrelated updates |
+| --- | ---: | ---: | ---: | ---: |
+| 30 | 6.01 ms | 4.45 ms | 51.83 ms | 22.70 ms |
+| 150 | 30.20 ms | 26.15 ms | 263.22 ms | 117.52 ms |
+
+For 60 unrelated updates, row-body evaluations fell from 1,800/9,000 to zero for 30/150 rows, respectively. The conversation and lightweight dependency checks still run, and the eager hierarchy still participates in layout; these changes do not provide frame-budget guarantees or virtualization. The baseline limitations above still apply.
+
+The hosted suite passed 323 tests after the changes. New deterministic regressions verify zero row-body/text-content updates for unrelated arrivals, exactly one row-body evaluation for a visible edit, reaction, or same-room arrival, and continued font-size observation. Presentation tests cover aliases, user/room data, reply and link targets, account/connection/capability/media-policy changes, reactions, read receipts, and exclusion of unrelated history. A production-view navigation test expands beyond the initial batch for linked messages and verifies targets after resizing. Existing saved-position, latest-following, native scrolling, editing, and selection checks also pass. Editing/read-receipt and GFM previews were rendered and visually checked.

@@ -3,12 +3,95 @@ import AppKit
 import ApronCore
 import UniformTypeIdentifiers
 
+/// Resolve observed server state outside the expensive row hierarchy. Equality
+/// excludes unrelated records, while local UI/stream/emoji state remains observed.
 struct MessageRow: View {
     @Bindable var model: AppModel
     @Bindable var server: ServerModel
     let message: JSONObject
     var editMessage: ((JSONObject, [JSONObject]) -> Void)? = nil
     var focusComposer: () -> Void = {}
+
+    var body: some View {
+        MessageRowContent(model: model, server: server, message: message,
+                          presentation: MessageRowPresentation(server: server, message: message),
+                          editMessage: editMessage, focusComposer: focusComposer).equatable()
+    }
+}
+
+/// A bounded message dependency set, not a retained copy of the entire history.
+/// Shared user/room dictionaries also support references arriving in live text.
+struct MessageRowPresentation: Equatable {
+    let snapshot: SessionSnapshot
+    let account: String
+    let roomTitles: [String: String]
+
+    @MainActor init(server: ServerModel, message: JSONObject) {
+        let source = server.snapshot
+        account = server.account
+        var value = SessionSnapshot()
+        value.phase = source.phase; value.server = source.server; value.you = source.you
+        value.isGuest = source.isGuest
+        value.store.users = source.store.users; value.store.aliases = source.store.aliases
+        value.store.ownID = source.store.ownID
+        value.store.rooms = source.store.rooms; value.store.members = source.store.members
+        value.store.joined = source.store.joined
+        let id = message.string("message_id") ?? ""
+        let room = message.string("room_id") ?? ""
+        if message.object("from").string("user_id") == account {
+            value.readReceipts = source.readReceipts[room].map { [room: $0] } ?? [:]
+        }
+        let reactions = source.store.reactionSummary(id)
+        for user in Set(reactions.values.flatMap { $0 }) {
+            let key = RecordKey(id, user)
+            value.store.reactions[key] = source.store.reactions[key]
+        }
+        let text = message.object("body").string("text") ?? ""
+        let embeds = message.object("body").objects("embeds")
+        let discovered = ApronLinkDiscovery.shared.missingEmbeds(in: text,
+            markdown: message.object("body").string("format") == "markdown", endpoint: server.profile.address, existing: embeds)
+        var references = Set([id])
+        if let reply = message.object("reply_to").string("message_id") { references.insert(reply) }
+        for embed in embeds + discovered {
+            guard embed.string("kind") != "upload", let address = embed.string("url"),
+                  let url = ApronLinkPreview.destination(address, endpoint: server.profile.address),
+                  let link = try? ApronLink(url.absoluteString), let target = link.message else { continue }
+            references.insert(target)
+        }
+        value.store.messages = Dictionary(uniqueKeysWithValues: references.compactMap { id in
+            source.store.messages[id].map { (id, $0) }
+        })
+        snapshot = value
+        if embeds.contains(where: { $0.string("kind") == "append" }), source.supports("rooms") {
+            roomTitles = Dictionary(uniqueKeysWithValues: source.store.rooms.keys.map { ($0, server.title($0)) })
+        } else { roomTitles = server.roomReferenceNames(in: text) }
+    }
+
+    func roomReferenceNames(in text: String) -> [String: String] {
+        Dictionary(uniqueKeysWithValues: RoomReferenceDisplay.ids(in: text).compactMap { id in roomTitles[id].map { (id, $0) } })
+    }
+
+    static func == (lhs: Self, rhs: Self) -> Bool {
+        lhs.account == rhs.account && lhs.roomTitles == rhs.roomTitles &&
+            lhs.snapshot.phase == rhs.snapshot.phase && lhs.snapshot.server == rhs.snapshot.server &&
+            lhs.snapshot.you == rhs.snapshot.you && lhs.snapshot.readOnly == rhs.snapshot.readOnly &&
+            lhs.snapshot.isGuest == rhs.snapshot.isGuest && lhs.snapshot.store == rhs.snapshot.store &&
+            lhs.snapshot.readReceipts == rhs.snapshot.readReceipts
+    }
+}
+
+private struct MessageRowContent: View, @MainActor Equatable {
+    @Bindable var model: AppModel
+    @Bindable var server: ServerModel
+    let message: JSONObject
+    let presentation: MessageRowPresentation
+    var editMessage: ((JSONObject, [JSONObject]) -> Void)? = nil
+    var focusComposer: () -> Void = {}
+
+    static func == (lhs: Self, rhs: Self) -> Bool {
+        lhs.model === rhs.model && lhs.server === rhs.server && lhs.message == rhs.message &&
+            lhs.presentation == rhs.presentation && (lhs.editMessage == nil) == (rhs.editMessage == nil)
+    }
     @State private var appendReader = LiveTextReader()
     @State private var streamRetry = 0
     @State private var startingThread = false
@@ -28,16 +111,16 @@ struct MessageRow: View {
         guard !message.bool("deleted") else { return nil }
         return message.object("body").objects("embeds").first { $0.string("kind") == "append" }
     }
-    private var displayedText: String { text + (appendEmbed.map { appendReader.text(for: $0, scope: server.account) } ?? "") }
+    private var displayedText: String { text + (appendEmbed.map { appendReader.text(for: $0, scope: presentation.account) } ?? "") }
     private var streamKey: LiveTextTaskKey {
-        LiveTextTaskKey(embed: appendEmbed ?? [:], account: server.account, active: server.snapshot.phase == .ready && !server.cached, retry: streamRetry)
+        LiveTextTaskKey(embed: appendEmbed ?? [:], account: presentation.account, active: presentation.snapshot.phase == .ready && !server.cached, retry: streamRetry)
     }
     private var displayEmbeds: [JSONObject] {
         let existing = message.object("body").objects("embeds")
         return existing.filter { $0.string("kind") != "append" } + localPreviews
     }
     private var localPreviews: [JSONObject] {
-        let hidden = model.linkPreviews.hidden(server: server.id, account: server.account, message: id)
+        let hidden = model.linkPreviews.hidden(server: server.id, account: presentation.account, message: id)
         let existing = message.object("body").objects("embeds")
         let markdown = message.object("body").string("format") == "markdown"
         let github = GitHubPreviewCache.shared.missingEmbeds(in: text, existing: existing, markdown: markdown)
@@ -45,28 +128,28 @@ struct MessageRow: View {
                                                           endpoint: server.profile.address, existing: existing)
         return (github + apron).filter { !hidden.contains($0.string("url") ?? "") }
     }
-    private var profile: UserProfile { UserProfile(recorded: sender, store: server.snapshot.store) }
+    private var profile: UserProfile { UserProfile(recorded: sender, store: presentation.snapshot.store) }
     private var mentionNames: [String: String] {
-        let store = server.snapshot.store
+        let store = presentation.snapshot.store
         return Dictionary(uniqueKeysWithValues: MessageMentions.userIDs(in: displayedText).compactMap { id in
             guard store.users[id] != nil || store.aliases[id] != nil else { return nil }
             return (id, store.displayName(["user_id": .string(id)]))
         })
     }
-    private var canWrite: Bool { server.snapshot.phase == .ready && !server.cached && !server.snapshot.readOnly && !message.bool("deleted") }
+    private var canWrite: Bool { presentation.snapshot.phase == .ready && !server.cached && !presentation.snapshot.readOnly && !message.bool("deleted") }
     private var canStartThread: Bool {
-        canWrite && server.snapshot.supports("rooms") && message.string("room_id").flatMap { server.snapshot.store.rooms[$0] }.map { $0.string("parent_room_id") == nil } == true
+        canWrite && presentation.snapshot.supports("rooms") && message.string("room_id").flatMap { presentation.snapshot.store.rooms[$0] }.map { $0.string("parent_room_id") == nil } == true
     }
-    private var link: URL? { MessageLink.url(endpoint: server.profile.address, message: message, rooms: server.snapshot.store.rooms) }
+    private var link: URL? { MessageLink.url(endpoint: server.profile.address, message: message, rooms: presentation.snapshot.store.rooms) }
     var body: some View {
         let _ = RenderProfile.count("rowBody")
         HStack(alignment: .top, spacing: 12) {
-            UserProfileButton(model: model, server: server, recorded: sender) {
+            UserProfileButton(model: model, server: server, recorded: sender, presentedName: profile.name, presentedAccount: presentation.account) {
                 AvatarView(name: profile.name, source: profile.avatar, endpoint: URL(string: server.profile.address), cache: server.avatars)
             }
             VStack(alignment: .leading, spacing: 6) {
                 HStack(alignment: .firstTextBaseline, spacing: 8) {
-                    UserProfileButton(model: model, server: server, recorded: sender) {
+                    UserProfileButton(model: model, server: server, recorded: sender, presentedName: profile.name, presentedAccount: presentation.account) {
                         Text(userText: profile.name).font(.callout.weight(.semibold))
                     }
                     ForEach(profile.roles, id: \.self) { role in
@@ -85,7 +168,7 @@ struct MessageRow: View {
                             .help("Reply to message")
                             .accessibilityLabel("Reply to message")
                             .accessibilityIdentifier("replyToMessage-" + id)
-                            if server.snapshot.supports("reactions") {
+                            if presentation.snapshot.supports("reactions") {
                                 Button { showingReactionPicker = true } label: {
                                     Image(systemName: "face.smiling")
                                         .frame(width: 20, height: 20)
@@ -104,13 +187,13 @@ struct MessageRow: View {
                         .allowsHitTesting(showHoverActions || showingReactionPicker)
                         .accessibilityHidden(!showHoverActions && !showingReactionPicker)
                     }
-                    if server.snapshot.supports("ext:editors"), let editor = MessageEdit.editorID(message) {
-                        Text(userText: "edited by " + server.snapshot.store.displayName(["user_id": .string(editor)]))
+                    if presentation.snapshot.supports("ext:editors"), let editor = MessageEdit.editorID(message) {
+                        Text(userText: "edited by " + presentation.snapshot.store.displayName(["user_id": .string(editor)]))
                             .font(.caption2).foregroundStyle(.secondary).help("@" + editor)
                     } else if message.string("log_id") != message.string("message_id") { Text("edited").font(.caption2).foregroundStyle(.tertiary) }
                 }
                 if let reply = message.object("reply_to").string("message_id") {
-                    let original = server.snapshot.store.messages[reply]
+                    let original = presentation.snapshot.store.messages[reply]
                     Button { showOriginal(reply) } label: {
                         Label(original?.object("body").string("text") ?? "Earlier message", systemImage: "arrowshape.turn.up.left")
                             .lineLimit(1).contentShape(Rectangle())
@@ -123,13 +206,13 @@ struct MessageRow: View {
                 else {
                     if message.object("body").string("format") == "markdown" {
                         markdownBody
-                            .id(server.account + "/" + id)
-                    } else { EmojiMessageText(text: MessageTextDisplay.attributed(displayedText, names: mentionNames, roomNames: server.roomReferenceNames(in: displayedText)), size: model.messageSize, store: server.emojis) }
+                            .id(presentation.account + "/" + id)
+                    } else { EmojiMessageText(text: MessageTextDisplay.attributed(displayedText, names: mentionNames, roomNames: presentation.roomReferenceNames(in: displayedText)), size: model.messageSize, store: server.emojis) }
                     if appendEmbed != nil {
                         HStack {
                             Text(appendReader.snapshot.status).font(.caption).foregroundStyle(.secondary)
                             if appendReader.snapshot.ended {
-                                Button("Reconnect") { streamRetry += 1 }.font(.caption).disabled(server.snapshot.phase != .ready)
+                                Button("Reconnect") { streamRetry += 1 }.font(.caption).disabled(presentation.snapshot.phase != .ready)
                             }
                         }
                     }
@@ -149,17 +232,17 @@ struct MessageRow: View {
                             .accessibilityIdentifier("openTerminal-" + embedID)
                         } else if embed.string("kind") != "upload", let address = embed.string("url"),
                            let preview = ApronLinkPreview(address: address, endpoint: server.profile.address,
-                                                         store: server.snapshot.store, serverTitle: server.displayTitle) {
-                            ApronLinkPreviewCard(preview: preview, serverTitle: server.displayTitle) {
+                                                         store: presentation.snapshot.store, serverTitle: (presentation.snapshot.server.string("title") ?? server.profile.address)) {
+                            ApronLinkPreviewCard(preview: preview, serverTitle: (presentation.snapshot.server.string("title") ?? server.profile.address)) {
                                 model.receiveLink(preview.url, from: server)
                             }
                         } else {
-                            AttachmentView(embed: embed, endpoint: URL(string: server.profile.address)!, serverID: server.id, account: server.account, mediaOrigins: server.snapshot.mediaOrigins)
+                            AttachmentView(embed: embed, endpoint: URL(string: server.profile.address)!, serverID: server.id, account: presentation.account, mediaOrigins: presentation.snapshot.mediaOrigins)
                         }
                     }
-                    let readers = server.cached ? [] : server.snapshot.readers(of: message, account: server.account)
+                    let readers = server.cached ? [] : presentation.snapshot.readers(of: message, account: presentation.account)
                     if !readers.isEmpty {
-                        let names = readers.map { server.snapshot.store.displayName(["user_id": .string($0)]) }
+                        let names = readers.map { presentation.snapshot.store.displayName(["user_id": .string($0)]) }
                         Label {
                             Text(userText: "Read by " + names.prefix(3).joined(separator: ", ") + (names.count > 3 ? " and \(names.count - 3) others" : ""))
                         } icon: { Image(systemName: "checkmark.circle") }
@@ -167,24 +250,24 @@ struct MessageRow: View {
                             .help(names.joined(separator: ", "))
                             .accessibilityIdentifier("readReceipt-" + id)
                     }
-                    let reactions = server.snapshot.store.reactionSummary(id)
+                    let reactions = presentation.snapshot.store.reactionSummary(id)
                     if !reactions.isEmpty {
                         HStack(spacing: 5) {
                             ForEach(reactions.keys.sorted(), id: \.self) { emoji in
                                 Button {
-                                    if canWrite && server.snapshot.supports("reactions") { model.react(emoji, message: message, server: server) }
+                                    if canWrite && presentation.snapshot.supports("reactions") { model.react(emoji, message: message, server: server) }
                                 } label: {
                                     HStack(spacing: 4) {
                                         CustomEmojiView(key: emoji, store: server.emojis, size: 16)
                                         Text(String(reactions[emoji]!.count)).font(.caption)
                                     }.padding(.horizontal, 7).padding(.vertical, 3)
-                                        .background(reactions[emoji]!.contains(server.account) ? Color.accentColor.opacity(0.14) : Color.secondary.opacity(0.08), in: Capsule())
+                                        .background(reactions[emoji]!.contains(presentation.account) ? Color.accentColor.opacity(0.14) : Color.secondary.opacity(0.08), in: Capsule())
                                 }.buttonStyle(.plain)
                                     .help(ReactionEntry.isEmoji(emoji) ? "Right-click to see accounts that reacted" : UserText.isolated(server.emojis.catalog[emoji]?.alt ?? emoji))
                                     .contextMenu {
                                         Text(userText: "\(emoji) · Accounts")
                                         ForEach(reactions[emoji] ?? [], id: \.self) { userID in
-                                            let person = UserProfile(recorded: reactionIdentity(userID), store: server.snapshot.store)
+                                            let person = UserProfile(recorded: reactionIdentity(userID), store: presentation.snapshot.store)
                                             Button(person.name == userID ? "@\(userID)" : "\(person.name) (@\(userID))") {
                                                 selectedUserProfile = userID
                                             }
@@ -202,7 +285,7 @@ struct MessageRow: View {
             .accessibilityIdentifier("messageRow-" + id)
             .task(id: streamKey) {
                 if let embed = appendEmbed, let endpoint = URL(string: server.profile.address) {
-                    await appendReader.run(embed: embed, endpoint: endpoint, active: streamKey.active, scope: server.account)
+                    await appendReader.run(embed: embed, endpoint: endpoint, active: streamKey.active, scope: presentation.account)
                 }
             }
             .onHover { hovering in
@@ -233,26 +316,26 @@ struct MessageRow: View {
             .sheet(isPresented: Binding(get: { selectedUserProfile != nil }, set: { if !$0 { selectedUserProfile = nil } })) {
                 if let selectedUserProfile { UserProfileView(model: model, server: server, recorded: reactionIdentity(selectedUserProfile)) }
             }
-            .onChange(of: server.account) { showingProfile = false; selectedUserProfile = nil }
+            .onChange(of: presentation.account) { showingProfile = false; selectedUserProfile = nil }
             .confirmationDialog("Delete this message?", isPresented: $deleting) {
                 Button("Delete Message", role: .destructive) { model.saveMessage(message, deleted: true, server: server) }
             }
             .sheet(isPresented: $showingReactionPicker) {
-                EmojiPicker(store: server.emojis, favoriteScope: server.id.uuidString + "/" + server.account) { emoji, _ in
-                    if canWrite && server.snapshot.supports("reactions") { model.react(emoji, message: message, server: server) }
+                EmojiPicker(store: server.emojis, favoriteScope: server.id.uuidString + "/" + presentation.account) { emoji, _ in
+                    if canWrite && presentation.snapshot.supports("reactions") { model.react(emoji, message: message, server: server) }
                 }
             }
 
     }
     private var markdownBody: some View {
         MarkdownMessageView(source: displayedText, size: model.messageSize, mentionNames: mentionNames,
-                            roomNames: server.roomReferenceNames(in: displayedText), endpoint: server.profile.address,
+                            roomNames: presentation.roomReferenceNames(in: displayedText), endpoint: server.profile.address,
                             reviewLink: { model.receiveLink($0, from: server) }, showMention: { selectedUserProfile = $0 },
                             emojiStore: server.emojis, toggleTask: canToggleTask ? { task in toggleTask(task) } : nil)
     }
     private var canToggleTask: Bool {
         canWrite && !model.preview && !togglingTask && appendEmbed == nil && editMessage != nil &&
-            server.snapshot.canEditText(message, account: server.account)
+            presentation.snapshot.canEditText(message, account: presentation.account)
     }
     private func toggleTask(_ task: MarkdownTask) {
         guard canToggleTask, let updated = task.toggled(in: text) else { return }
@@ -277,12 +360,12 @@ struct MessageRow: View {
         if !message.bool("deleted") {
             actions.append(MessageAction(title: "Reply", enabled: canWrite, perform: reply))
             actions.append(MessageAction(title: "Start Thread…", enabled: canStartThread, perform: { startingThread = true }))
-            if server.snapshot.supports("reactions") {
+            if presentation.snapshot.supports("reactions") {
                 actions.append(MessageAction(title: "React…", enabled: canWrite, perform: { showingReactionPicker = true }))
             }
-            if server.snapshot.supports("edit") {
-                actions.append(MessageAction(title: "Edit…", enabled: canWrite && editMessage != nil && server.snapshot.canEditText(message, account: server.account), perform: { editMessage?(message, localPreviews) }))
-                actions.append(MessageAction(title: "Move to…", enabled: canWrite && server.snapshot.canMove(message), children: {
+            if presentation.snapshot.supports("edit") {
+                actions.append(MessageAction(title: "Edit…", enabled: canWrite && editMessage != nil && presentation.snapshot.canEditText(message, account: presentation.account), perform: { editMessage?(message, localPreviews) }))
+                actions.append(MessageAction(title: "Move to…", enabled: canWrite && presentation.snapshot.canMove(message), children: {
                     server.rooms.map { room in
                         MessageAction(title: server.title(room.string("room_id") ?? ""), perform: {
                             model.saveMessage(message, destination: room.string("room_id"), server: server)
@@ -296,7 +379,7 @@ struct MessageRow: View {
     }
 
     private func reactionIdentity(_ userID: String) -> JSONObject {
-        server.snapshot.store.reactions[RecordKey(id, userID)]?.object("from") ?? ["user_id": .string(userID)]
+        presentation.snapshot.store.reactions[RecordKey(id, userID)]?.object("from") ?? ["user_id": .string(userID)]
     }
     private func reply() {
         guard canWrite else { return }
@@ -308,9 +391,9 @@ struct MessageRow: View {
     /// Same-server message links scroll to and highlight the original, loading older history as needed.
     private func showOriginal(_ reply: String) {
         // A moved original lives in its recorded room; otherwise replies share the reply's room.
-        let room = server.snapshot.store.messages[reply]?.string("room_id") ?? message.string("room_id") ?? ""
+        let room = presentation.snapshot.store.messages[reply]?.string("room_id") ?? message.string("room_id") ?? ""
         let target: JSONObject = ["room_id": .string(room), "message_id": .string(reply)]
-        guard let url = MessageLink.url(endpoint: server.profile.address, message: target, rooms: server.snapshot.store.rooms) else { return }
+        guard let url = MessageLink.url(endpoint: server.profile.address, message: target, rooms: presentation.snapshot.store.rooms) else { return }
         model.receiveLink(url, from: server)
     }
     private func copyLink() {
