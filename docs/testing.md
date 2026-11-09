@@ -126,7 +126,7 @@ For isolated room layout screenshots, run the built app with `--preview --render
 
 ## Reference-server compatibility
 
-The reviewed protocol is saved verbatim in [PROTOCOL.md](../PROTOCOL.md), at revision [`23636cc4`](https://github.com/shazow/apron/blob/23636cc4dec5f1b8ef00c0c4768c7f383db4001e/PROTOCOL.md) (v10, streaming reviewed 2026-11-03), alongside [the extension definitions](../EXTENSIONS.md). The extension snapshot and all 19 replay fixtures remain pinned to `24b36eab`, including live-text completion. See [the compatibility record](protocol.md) for implemented changes and unsupported optional features. Previously recorded v9 integration used reference server `cfcd12a4cf60e072fe71feea244ef95b929b5f11`; earlier v8 checks used `067083815be6b113e7d35f6569fa35dee0052fd5`. From its checkout:
+The reviewed protocol is saved verbatim in [PROTOCOL.md](../PROTOCOL.md), at revision [`687605b6`](https://github.com/shazow/apron/blob/687605b61a9f201fa6c6af2f191c6c04e4f4c21e/PROTOCOL.md) (v10, reviewed 2026-11-08), alongside [the extension definitions](../EXTENSIONS.md). The extension snapshot uses the current revision; all 19 replay fixtures remain pinned to `24b36eab`, including live-text completion. See [the compatibility record](protocol.md) for implemented changes and unsupported optional features. Previously recorded v9 integration used reference server `cfcd12a4cf60e072fe71feea244ef95b929b5f11`; earlier v8 checks used `067083815be6b113e7d35f6569fa35dee0052fd5`. From its checkout:
 
 ```sh
 go run ./cmd/aprond --addr 127.0.0.1:8080 --store memory

@@ -12,6 +12,7 @@ actor ScriptedTransport: ChatTransport {
     var authResults: [JSONObject] = []
     var listingError: RPCError?
     var listingResult: JSONObject?
+    var listingNotifications: [WireFrame] = []
     var holdClose = false
     var closing = false
     private var closeContinuation: CheckedContinuation<Void, Never>?
@@ -26,6 +27,7 @@ actor ScriptedTransport: ChatTransport {
         if frame.method == "room_list", let error = listingError {
             listingError = nil; push(WireFrame(id: id, error: error)); return
         }
+        if frame.method == "room_list" { for notification in listingNotifications { push(notification) } }
         let result: JSONObject
         switch frame.method {
         case "auth": result = authResults.isEmpty ? ["you": .object(["user_id": .string("ada")])] : authResults.removeFirst()
@@ -52,6 +54,7 @@ actor ScriptedTransport: ChatTransport {
         else { queued.append(frame) }
     }
     func ignoreMethod(_ method: String) { ignore.insert(method) }
+    func setListingNotifications(_ notifications: [WireFrame]) { listingNotifications = notifications }
     func setListing(_ result: JSONObject) { listingResult = result }
     func failNextListing(after seconds: Double) {
         listingError = RPCError(code: -32002, message: "Room listing limited", data: .object(["retry_after": .number(seconds)]))
@@ -1217,5 +1220,32 @@ private func liveRoom(_ id: String, parent: String? = nil) -> JSONValue {
         }
     }
     #expect(await socket.sent.filter { $0.method == "auth" }.isEmpty)
+    await session.stop()
+}
+
+@Test func inboundReadReceiptsAdvanceAndClearOnDisconnect() async throws {
+    let socket = ScriptedTransport(capabilities: ["activity"])
+    let session = ApronSession(transportFactory: { socket })
+    await session.start(); try await waitUntil(session, .signIn)
+    try await session.authenticate(scheme: "guest", fields: [:])
+    for cursor in ["102", "100", "102"] {
+        await socket.push(WireFrame(method: "activity", params: ["room_id": .string("room"), "from": .object(["user_id": .string("bob")]), "read_message_id": .string(cursor)]))
+    }
+    _ = try await session.perform("test-barrier", params: [:])
+    #expect(await session.snapshot().readReceipts["room"]?["bob"] == 102)
+    await session.stop()
+    #expect(await session.snapshot().readReceipts.isEmpty)
+}
+
+@Test func readReceiptsDeliveredDuringRoomListingSurviveBootstrap() async throws {
+    let socket = ScriptedTransport(capabilities: ["rooms", "activity"])
+    await socket.setListingNotifications([WireFrame(method: "activity", params: ["room_id": .string("general"), "from": .object(["user_id": .string("bob")]), "read_message_id": .string("101")])])
+    let session = ApronSession(transportFactory: { socket })
+    await session.start(); try await waitUntil(session, .signIn)
+    try await session.authenticate(scheme: "guest", fields: [:])
+    #expect(await session.snapshot().readReceipts["general"]?["bob"] == 101)
+    await socket.push(WireFrame(method: "room_update", params: ["left": .array([.object(["room_id": .string("general")])])]))
+    _ = try await session.perform("test-barrier", params: [:])
+    #expect(await session.snapshot().readReceipts["general"] == nil)
     await session.stop()
 }

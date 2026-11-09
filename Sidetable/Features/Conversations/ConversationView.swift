@@ -61,6 +61,7 @@ struct ConversationView: View {
             }
             if let edit = composerState.editingMessage, edit.account == server.account {
                 MessageEditorView(message: edit.message, localPreviews: edit.previews,
+                    account: server.account, sharingSupported: server.snapshot.supports("ext:editors"),
                     knownUserIDs: Set(server.snapshot.store.users.keys).union(server.snapshot.store.members[room] ?? []),
                     protocolVersion: server.snapshot.server["apron"]?.number ?? 10,
                     members: (server.snapshot.store.members[room] ?? []).compactMap { server.snapshot.store.users[$0] }, referenceNames: server.composerReferenceNames,
@@ -413,6 +414,14 @@ struct ConversationView: View {
                     updated.excludedPreviewURLs = []
                     model.setDraft(updated, server: server, room: room)
                 })
+            if server.snapshot.supports("ext:editors"), server.snapshot.supports("edit"), method != "command" {
+                Toggle("Allow mentioned users to edit this text", isOn: Binding(get: {
+                    model.draft(server, room: room).shareWithMentions
+                }, set: { shared in
+                    var updated = model.draft(server, room: room); updated.shareWithMentions = shared
+                    model.setDraft(updated, server: server, room: room)
+                })).font(.caption).accessibilityIdentifier("shareNewMessageEditing")
+            }
             HStack {
                 Button { composerState.showFilePicker = true } label: { Image(systemName: "paperclip") }
                     .buttonStyle(.plain)

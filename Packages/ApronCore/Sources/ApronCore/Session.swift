@@ -29,6 +29,7 @@ public actor ApronSession {
     private var checkpoints: [String: UInt64] = [:]
     private var roomEpochs: [String: UUID] = [:]
     private var historyBounds: [String: UInt64] = [:]
+    private var historyWaits: [UUID: Task<Void, any Error>] = [:]
     /// History recovered on this connection, then kept current by live deliveries.
     private var synchronizedRooms = Set<String>()
     /// The account a restored seed belongs to, until the first sign-in confirms or discards it.
@@ -208,6 +209,9 @@ public actor ApronSession {
         roomListingResume?.cancel(); roomListingResume = nil
         roomListingLoads = [:]; memberListingDates = [:]; threadListingDates = [:]
         state.roomListingRetryAt = nil
+        for wait in historyWaits.values { wait.cancel() }
+        historyWaits = [:]
+        state.readReceipts = [:]
         historyLoads.failAll(ClientError.disconnected)
         buffered = []; roomBuffers = [:]; bootstrap = false
         for room in state.history.keys { state.history[room]?.isLoading = false }
@@ -419,10 +423,10 @@ public actor ApronSession {
             return
         }
         if frame.method == "pong" { awaitingPong = false; return }
-        // No UI currently consumes inbound typing/read activity. Do not retain
-        // expired presence or publish unchanged snapshots for these notifications.
-        // Outgoing activity remains available to other clients.
-        if frame.method == "activity" { return }
+        if frame.method == "activity", !bootstrap {
+            if state.receiveReadReceipt(params) { publish() }
+            return
+        }
         if bootstrap {
             buffered.append(frame)
             if buffered.count > 10_000 { await lost(epoch: epoch) }
@@ -440,6 +444,7 @@ public actor ApronSession {
 
     private func applyLive(_ frame: WireFrame, notify: Bool = true) {
         let p = frame.params ?? [:]
+        if frame.method == "activity" { _ = state.receiveReadReceipt(p); return }
         if frame.method == "status", let mute = p["mute"] {
             let scope = p.string("room_id") ?? ""
             if mute == .bool(true) { state.mutedUntil[scope] = .distantFuture }
@@ -524,6 +529,7 @@ public actor ApronSession {
             seededAccount = nil
             state.pendingSignIn = nil
             state.mutedUntil = [:]
+            state.readReceipts = [:]
             for id in state.store.users.keys {
                 state.store.users[id]?.removeValue(forKey: "status")
                 state.store.users[id]?.removeValue(forKey: "seen")
@@ -734,7 +740,7 @@ public actor ApronSession {
             }
             var params: JSONObject = ["limit": .number(200), "before": .string(String(before))]
             if !key.isEmpty { params["room_id"] = .string(key) }
-            let page = try await request("history", params: params)
+            let page = try await historyPage(params, room: key, epoch: epoch, roomEpoch: roomEpoch)
             try checkHistoryOperation(key, epoch: epoch, roomEpoch: roomEpoch)
             let bounds = try BackwardHistoryPage(page, before: before)
             if bounds.lowerBound > (historyBounds[key] ?? bounds.lowerBound) {
@@ -761,6 +767,7 @@ public actor ApronSession {
 
     private func clearHistoryRoom(_ room: String) {
         synchronizedRooms.remove(room)
+        state.readReceipts[room] = nil
         let rooms = room.isEmpty && !state.supports("rooms")
             ? Set(state.store.messages.values.compactMap { $0.string("room_id") }).union([room]) : [room]
         for id in rooms {
@@ -800,6 +807,34 @@ public actor ApronSession {
         if live && receivesLiveUpdates(room) { synchronizedRooms.insert(room) }
     }
 
+    /// Rate limiting pauses the same read; already applied pages stay authoritative.
+    private func historyPage(_ params: JSONObject, room: String, epoch: UUID, roomEpoch: UUID?, checkpoint: UInt64? = nil) async throws -> JSONObject {
+        while true {
+            try Task.checkCancellation()
+            try checkHistoryOperation(room, epoch: epoch, roomEpoch: roomEpoch)
+            do { return try await request("history", params: params) }
+            catch let error as RPCError where error.code == -32002 {
+                try checkHistoryOperation(room, epoch: epoch, roomEpoch: roomEpoch)
+                if let checkpoint { checkpoints[room] = checkpoint }
+                if let frames = roomBuffers[room] {
+                    roomBuffers[room] = []
+                    for frame in frames { applyLive(frame, notify: false) }
+                }
+                try checkHistoryOperation(room, epoch: epoch, roomEpoch: roomEpoch)
+                publish()
+                let delay = error.retryAfter.flatMap { $0.isFinite && $0 >= 0 ? $0 : nil } ?? 30
+                let id = UUID()
+                let wait = Task {
+                    let until = Date().addingTimeInterval(max(0.05, delay))
+                    while until > Date() { try await Task.sleep(for: .seconds(min(60, until.timeIntervalSinceNow))) }
+                }
+                historyWaits[id] = wait
+                defer { historyWaits[id] = nil }
+                try await withTaskCancellationHandler { try await wait.value } onCancel: { wait.cancel() }
+            }
+        }
+    }
+
     private func recoverHistory(_ room: String, epoch: UUID) async throws {
         let roomEpoch = roomEpochs[room]
         state.recoveringRooms.insert(room); roomBuffers[room] = []; publish()
@@ -828,7 +863,7 @@ public actor ApronSession {
             pages += 1
             var params = cursor.params
             if !room.isEmpty { params["room_id"] = .string(room) }
-            let page = try await request("history", params: params)
+            let page = try await historyPage(params, room: room, epoch: epoch, roomEpoch: roomEpoch, checkpoint: cursor.next.map { $0 - 1 })
             try checkHistoryOperation(room, epoch: epoch, roomEpoch: roomEpoch)
             if try cursor.inspect(page) {
                 clearHistoryRoom(room)
@@ -848,7 +883,7 @@ public actor ApronSession {
     private func loadRecentHistory(_ room: String, epoch: UUID, roomEpoch: UUID?) async throws {
         var params: JSONObject = ["limit": .number(200)]
         if !room.isEmpty { params["room_id"] = .string(room) }
-        let page = try await request("history", params: params)
+        let page = try await historyPage(params, room: room, epoch: epoch, roomEpoch: roomEpoch)
         try checkHistoryOperation(room, epoch: epoch, roomEpoch: roomEpoch)
         let bounds = try BackwardHistoryPage(page)
         applyHistoryPage(page, room: room)

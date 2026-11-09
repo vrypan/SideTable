@@ -5,6 +5,7 @@ struct RoomMuteCountdown {
     let end: Date
     let scope: String
     let now: Date
+    var globallyMuted = false
     var indefinite: Bool { end == .distantFuture }
     var remaining: TimeInterval { max(0, end.timeIntervalSince(now)) }
     var label: String {
@@ -17,8 +18,8 @@ struct RoomMuteCountdown {
     }
     var detail: String {
         let subject = scope.isEmpty ? "All notifications muted" : "Room notifications muted"
-        if indefinite { return subject + " until resumed" }
-        return subject + " until " + end.formatted(date: .abbreviated, time: .shortened)
+        let duration = indefinite ? " until resumed" : " until " + end.formatted(date: .abbreviated, time: .shortened)
+        return subject + duration + (!scope.isEmpty && !globallyMuted ? "; mentions still notify" : "")
     }
 
     static func active(snapshot: SessionSnapshot, room: String, parent: String?, now: Date) -> Self? {
@@ -27,7 +28,7 @@ struct RoomMuteCountdown {
         guard let scope = scopes.sorted().filter({ (snapshot.mutedUntil[$0] ?? .distantPast) > now })
             .max(by: { snapshot.mutedUntil[$0]! < snapshot.mutedUntil[$1]! }),
               let end = snapshot.mutedUntil[scope] else { return nil }
-        return Self(end: end, scope: scope, now: now)
+        return Self(end: end, scope: scope, now: now, globallyMuted: (snapshot.mutedUntil[""] ?? .distantPast) > now)
     }
 }
 

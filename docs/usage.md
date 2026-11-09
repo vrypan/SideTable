@@ -148,3 +148,12 @@ Append streams grow inline with the message, including Markdown, until the final
 Terminal embeds have a terminal button. Click it to open a separate, read-only output window with ANSI colors and cursor updates. Completed embeds open their saved terminal screen in the same window. **Copy Output** copies the visible text without escape sequences. The terminal is 80 columns by 40 rows; the window scrolls if necessary. It does not accept keyboard input or execute commands. Closing the window stops its download; signing out or switching accounts closes its windows. Removing the message or embed clears its output.
 
 Live text loads only from the chat server itself. Trusted-media domains do not authorize streaming URLs. Downloads send no cookies or saved credentials and refuse redirects. A live response is capped at 64 MiB, retained append text at 1 MiB, and each request at one hour; reaching a display limit retains the current display while waiting for the final message. Terminal state is bounded to its 80×40 screen without scrollback. SideTable displays streams but does not create them.
+
+
+## Shared editing and read receipts
+
+On servers offering shared editing, enable **Allow mentioned users to edit this text** in the composer or in **Edit…** for one of your messages. Only users in the message's mention list receive access. The author can revoke access by turning the option off. Mentioned editors can change text; attachments, mention permissions, and other message fields remain controlled by the author. A message changed by someone else shows **edited by Name**. If the message or its permissions change while the editor is open, reopen it before saving.
+
+When a server shares read positions, your messages show **Read by …** below their content; hover for the full list. A missing receipt does not mean the message is unread. Availability depends on server policy, often limited to private rooms, and invisible users are not shown. Receipt state clears on disconnect and is restored only from newly delivered server activity.
+
+Room mutes still allow notifications for explicit mentions of you, including in that room's threads. Global mute and Do Not Disturb continue to silence them. Replies without a mention remain silenced by room mutes.

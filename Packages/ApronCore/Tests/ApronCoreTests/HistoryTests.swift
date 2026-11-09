@@ -105,7 +105,7 @@ private func until(_ condition: () async -> Bool) async throws {
     try await Task.sleep(for: .milliseconds(20))
     #expect(await socket.sent.filter { $0.method == "history" }.count == 2)
     let request = try #require(await socket.sent.last)
-    await socket.push(WireFrame(id: request.id, error: RPCError(code: -32002, message: "Please retry")))
+    await socket.push(WireFrame(id: request.id, error: RPCError(code: -32603, message: "Please retry")))
     await #expect(throws: RPCError.self) { try await first.value }
     await #expect(throws: RPCError.self) { try await second.value }
     #expect(await session.snapshot().roomHistory("general")?.before == 500)
@@ -178,7 +178,7 @@ private func until(_ condition: () async -> Bool) async throws {
     await socket.push(WireFrame(id: request.id, result: page(nil, nil, head: "1200", lower: .string("1100"), more: false)))
     try await until { await socket.sent.filter { $0.method == "history" }.count == 3 }
     let rebuild = try #require(await socket.sent.last)
-    await socket.push(WireFrame(id: rebuild.id, error: RPCError(code: -32002, message: "Retry rebuild")))
+    await socket.push(WireFrame(id: rebuild.id, error: RPCError(code: -32603, message: "Retry rebuild")))
     await #expect(throws: RPCError.self) { try await load.value }
     #expect(await session.snapshot().roomHistory("general")?.error == "Retry rebuild")
     #expect(await session.snapshot().roomHistory("general")?.hasOlder == true)
@@ -309,4 +309,57 @@ private actor HistoryTransports {
     await #expect(throws: ClientError.self) { try await older.value }
     #expect(await session.snapshot().recoveringRooms.isEmpty)
     #expect(await session.snapshot().roomHistory("general")?.isLoading == false)
+}
+
+@Test func rateLimitedRecoveryWaitsAndResumesAtTheRefusedPage() async throws {
+    let socket = ScriptedTransport(capabilities: ["rooms", "history"], pages: [page("100", "102", head: "102", lower: .string("100"), more: false)])
+    let session = try await ready(socket)
+    defer { Task { await session.stop() } }
+    await socket.ignoreMethod("history")
+    let load = Task { try await session.loadRoom("general", trigger: .refresh) }
+    try await until { await socket.sent.filter { $0.method == "history" }.count == 2 }
+    let first = try #require(await socket.sent.last { $0.method == "history" })
+    #expect(first.params?.string("after") == "103")
+    await socket.push(WireFrame(id: first.id, result: page("103", "105", head: "106", lower: .string("100"), more: true, messages: [message("104")])))
+    try await until { await socket.sent.filter { $0.method == "history" }.count == 3 }
+    let refused = try #require(await socket.sent.last { $0.method == "history" })
+    await socket.push(WireFrame(method: "message", params: message("109")))
+    let start = Date()
+    await socket.push(WireFrame(id: refused.id, error: RPCError(code: -32002, message: "Wait", data: .object(["retry_after": .number(0.15)]))))
+    try await until { await session.snapshot().cooldown(for: "history") != nil }
+    #expect(await session.snapshot().store.messages["104"] != nil)
+    try await until { await session.snapshot().store.messages["109"] != nil }
+    #expect(await socket.sent.filter { $0.method == "history" }.count == 3)
+    try await until { await socket.sent.filter { $0.method == "history" }.count == 4 }
+    #expect(Date().timeIntervalSince(start) >= 0.14)
+    let retry = try #require(await socket.sent.last { $0.method == "history" })
+    #expect(retry.params == refused.params)
+    #expect(retry.params?.string("after") == "106")
+    await socket.push(WireFrame(id: retry.id, result: page("106", "106", head: "106", lower: .string("100"), more: false, messages: [message("106")])))
+    try await load.value
+    #expect(await session.snapshot().store.messages["104"] != nil)
+    #expect(await session.snapshot().store.messages["109"] != nil)
+    #expect(await socket.sent.filter { $0.method == "history" }.count == 4)
+}
+
+@Test(arguments: [false, true]) func cancellingHistoryWaitRetainsPartialProgress(disconnect: Bool) async throws {
+    let socket = ScriptedTransport(capabilities: ["rooms", "history"], pages: [page("100", "102", head: "102", lower: .string("100"), more: false)])
+    let session = try await ready(socket)
+    await socket.ignoreMethod("history")
+    let load = Task { try await session.loadRoom("general", trigger: .refresh) }
+    try await until { await socket.sent.filter { $0.method == "history" }.count == 2 }
+    let first = try #require(await socket.sent.last { $0.method == "history" })
+    await socket.push(WireFrame(id: first.id, result: page("103", "105", head: "106", lower: .string("100"), more: true, messages: [message("104")])))
+    try await until { await socket.sent.filter { $0.method == "history" }.count == 3 }
+    let refused = try #require(await socket.sent.last { $0.method == "history" })
+    await socket.push(WireFrame(id: refused.id, error: RPCError(code: -32002, message: "Wait", data: .object(["retry_after": .number(3600)]))))
+    try await until { await session.snapshot().cooldown(for: "history") != nil }
+    // Let the suspended recovery record its checkpoint before disconnecting.
+    try await Task.sleep(for: .milliseconds(20))
+    if disconnect { await session.stop() } else { load.cancel() }
+    await #expect(throws: (any Error).self) { try await load.value }
+    #expect(await socket.sent.filter { $0.method == "history" }.count == 3)
+    if !disconnect { #expect(await session.exportHistory(maxMessages: 100)?.streams["general"]?.checkpoint == 105) }
+    #expect(await session.snapshot().store.messages["104"] != nil)
+    await session.stop()
 }

@@ -62,3 +62,12 @@ Trusted media domains are normalized exact hostnames stored in app preferences a
 `LiveTextReader` owns a cancellable, ephemeral HTTP session per visible append or opened terminal. A serial URLSession delegate validates responses and reduces chunks off the main actor, emitting replaceable snapshots. The main-actor consumer updates at most ten times per second and always accepts the final snapshot. The response queue retains only the latest snapshot, while the reducer processes all bytes in order. Failed/ended reads keep their content until the WebSocket record replaces it. Live data is transient and never written into message records or disk history.
 
 Each `ServerModel` owns `TerminalWindows`, keyed by message and embed IDs. Reopening an embed focuses its window. The content observes authoritative records, cancels downloads when removed, and clears output for deleted embeds. Closing a window releases its view/task; sign-out and account changes close all windows.
+
+
+## Collaborative text and read activity
+
+Shared-edit drafts preserve the author's editing controls, while grantees see a text-only editor. `AppModel.applyMessageEdit` validates the current snapshot and reconstructs the permitted request at send time, so UI-supplied parameters cannot broaden a shared save. Draft sharing preferences are persisted with backward-compatible decoding and participate in the existing send-preparation identity check.
+
+`SessionSnapshot.readReceipts` stores bounded, monotonically advancing room/user cursors separately from logged records and disk history. Typing-only notifications remain ignored. During authentication, read activity joins the existing bootstrap buffer; after bootstrap it publishes only when a cursor advances. Disconnect, account reset, and room clearing remove receipt state. Presentation uses only server-delivered cursors and suppresses invisible users.
+
+History cooldown waits are owned by `ApronSession` and cancelled on connection invalidation. A paused forward read commits only the contiguous position reached by accepted pages, publishes buffered live records, and retries the same bounds after the requested wait. Buffered live IDs never advance that recovery checkpoint past an unfilled gap.

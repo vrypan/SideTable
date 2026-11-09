@@ -122,3 +122,50 @@ import Testing
         #expect(snapshot.privateRoomLimitReached == (limit == 0))
     }
 }
+
+@Test func roomMuteAllowsMentionsButGlobalMuteStillWins() {
+    var state = SessionSnapshot()
+    state.store.rooms["thread"] = ["room_id": .string("thread"), "parent_room_id": .string("room")]
+    let now = Date()
+    state.mutedUntil["room"] = now.addingTimeInterval(100)
+    #expect(state.notificationsMuted(room: "thread", mentioned: false, now: now))
+    #expect(!state.notificationsMuted(room: "thread", mentioned: true, now: now))
+    state.mutedUntil[""] = now.addingTimeInterval(100)
+    #expect(state.notificationsMuted(room: "thread", mentioned: true, now: now))
+    #expect(!state.notificationsMuted(room: "thread", mentioned: false, now: now.addingTimeInterval(101)))
+}
+
+@Test func sharedEditingRequiresExactGrantMentionAndCapability() {
+    var state = SessionSnapshot()
+    state.server = ["capabilities": .array([.string("edit"), .string("ext:editors")])]
+    var message: JSONObject = ["from": .object(["user_id": .string("alice")]), "body": .object(["mentions": .array([.string("bob")])]), "ext": .object(["editors": .object(["body.text": .string("mentioned")])])]
+    #expect(state.canEditText(message, account: "alice"))
+    #expect(state.canEditText(message, account: "bob"))
+    #expect(!state.canEditText(message, account: "carol"))
+    message["ext"] = .object(["editors": .object(["body": .string("mentioned")])])
+    #expect(!state.canEditText(message, account: "bob"))
+    message["ext"] = .object(["editors": .object(["body.text": .string("everyone")])])
+    #expect(!state.canEditText(message, account: "bob"))
+    state.server = ["capabilities": .array([.string("edit")])]
+    message["ext"] = .object(["editors": .object(["body.text": .string("mentioned")])])
+    #expect(!state.canEditText(message, account: "bob"))
+}
+
+@Test func readReceiptsAdvanceOnlyAndNeverClaimUnreadOrInvisibleUsersRead() {
+    var state = SessionSnapshot()
+    state.phase = .ready
+    state.server = ["capabilities": .array([.string("activity")])]
+    func activity(_ id: String, _ cursor: String) -> JSONObject {
+        ["room_id": .string("room"), "from": .object(["user_id": .string(id)]), "read_message_id": .string(cursor)]
+    }
+    let first = state.receiveReadReceipt(activity("bob", "102")); #expect(first)
+    let old = state.receiveReadReceipt(activity("bob", "100")); #expect(!old)
+    let bad = state.receiveReadReceipt(activity("bob", "bogus")); #expect(!bad)
+    let own = state.receiveReadReceipt(activity("alice", "110")); #expect(own)
+    let message: JSONObject = ["message_id": .string("101"), "room_id": .string("room"), "from": .object(["user_id": .string("alice")])]
+    #expect(state.readers(of: message, account: "alice") == ["bob"])
+    state.store.users["bob"] = ["user_id": .string("bob"), "status": .string("invisible")]
+    #expect(state.readers(of: message, account: "alice").isEmpty)
+    state.phase = .disconnected
+    #expect(state.readers(of: message, account: "alice").isEmpty)
+}

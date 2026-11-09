@@ -1,4 +1,6 @@
 import Foundation
+import AppKit
+import SwiftUI
 import Testing
 import ApronCore
 @testable import Sidetable
@@ -106,4 +108,88 @@ private func editableMessage(_ embeds: [JSONObject], text: String = "Hello @ada"
         draft.remove(0)
         #expect(try draft.parameters(knownUserIDs: []).object("body").objects("embeds").isEmpty)
     }
+}
+
+@Test func sharedEditsSendOnlyTextAndRejectRevokedOrStaleGrants() throws {
+    var message = editableMessage([["kind": .string("upload"), "embed_id": .string("file"), "title": .string("file.txt")]])
+    message["ext"] = .object(["editors": .object(["body.text": .string("mentioned"), "edited_by": .string("ada")])])
+    var draft = MessageEdit(message: message)
+    draft.text = "Shared update @outsider"
+    draft.shareWithMentions = false
+    draft.attachments[0].title = "renamed.txt"
+    let params = try draft.parameters(knownUserIDs: ["outsider"], textOnly: true, sharingSupported: true)
+    #expect(params == ["message_id": .string("100"), "room_id": .string("room"), "body": .object(["text": .string("Shared update @outsider")])])
+    try MessageEdit.validate(original: message, current: message, account: "ada", sharedEditing: true)
+    #expect(throws: MessageEdit.EditError.self) { try MessageEdit.validate(original: message, current: message, account: "ada") }
+    #expect(throws: MessageEdit.EditError.self) { try MessageEdit.validate(original: message, current: message, account: "outsider", sharedEditing: true) }
+    var revoked = message; revoked["ext"] = .object([:])
+    #expect(throws: MessageEdit.EditError.self) { try MessageEdit.validate(original: message, current: revoked, account: "ada", sharedEditing: true) }
+    #expect(MessageEdit.editorID(message) == "ada")
+    #expect(MessageEdit.editorID(revoked) == nil)
+}
+
+@Test func authorsCanGrantAndRevokeSharedEditingWithoutEchoingAttribution() throws {
+    var draft = MessageEdit(message: editableMessage([]))
+    draft.shareWithMentions = true
+    #expect(draft.changed && draft.remoteChanged)
+    #expect(throws: MessageEdit.EditError.self) { try draft.parameters(knownUserIDs: []) }
+    let granted = try draft.parameters(knownUserIDs: [], sharingSupported: true)
+    #expect(granted.object("ext").object("editors") == ["body.text": .string("mentioned")])
+    #expect(granted.object("ext").string("custom") == "kept")
+    var message = editableMessage([])
+    message["ext"] = .object(["editors": .object(["body.text": .string("mentioned"), "edited_by": .string("ada"), "future": .string("kept")])])
+    var revoke = MessageEdit(message: message); revoke.shareWithMentions = false
+    let result = try revoke.parameters(knownUserIDs: [], sharingSupported: true)
+    #expect(result.object("ext").object("editors") == ["future": .string("kept")])
+    var authorSave = MessageEdit(message: message); authorSave.text = "Changed"
+    #expect(try authorSave.parameters(knownUserIDs: [], sharingSupported: true).object("ext").object("editors")["edited_by"] == nil)
+}
+
+@MainActor @Test func composerIncludesEditingGrantOnlyForSupportedMessages() throws {
+    let root = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString)
+    defer { try? FileManager.default.removeItem(at: root) }
+    let model = AppModel(storage: LocalStorage(directory: root), connectOnLaunch: false, credentials: MemoryCredentialStore())
+    let server = ServerModel(ServerProfile(address: "wss://chat.example/", accountID: "self"))
+    server.snapshot.phase = .ready
+    server.snapshot.store.users["ada"] = ["user_id": .string("ada")]
+    for supported in [true, false] {
+        server.snapshot.server = ["capabilities": .array((supported ? ["edit", "ext:editors"] : ["edit"]).map(JSONValue.string))]
+        model.setDraft(SavedDraft(text: "List @ada", shareWithMentions: true), server: server, room: "room")
+        #expect(model.send(server: server, room: "room"))
+        let params = try #require(server.pending.last).params
+        #expect((params.object("ext").object("editors").string("body.text") == "mentioned") == supported)
+        #expect(params.object("body").strings("mentions") == ["ada"])
+        #expect(!model.draft(server, room: "room").shareWithMentions)
+    }
+    let old = try JSONDecoder().decode(SavedDraft.self, from: Data(#"{"text":"old draft"}"#.utf8))
+    #expect(!old.shareWithMentions)
+    let shared = SavedDraft(text: "shared", shareWithMentions: true)
+    #expect(try JSONDecoder().decode(SavedDraft.self, from: JSONEncoder().encode(shared)) == shared)
+}
+
+@MainActor @Test func renderSharedEditingPreview() async throws {
+    guard ProcessInfo.processInfo.environment["SIDETABLE_EDITING_PREVIEW"] == "1" else { return }
+    let model = AppModel(preview: true)
+    let server = try #require(model.servers.first)
+    server.snapshot.server["capabilities"] = .array(["edit", "ext:editors", "activity"].map(JSONValue.string))
+    let original: JSONObject = ["message_id": .string("1792348500000"), "log_id": .string("1792348600000"), "room_id": .string("general"),
+        "from": .object(["user_id": .string("ada")]),
+        "body": .object(["text": .string("Lunch orders, @ben @maya:\n- Ada: soup\n- Ben: salad"), "format": .string("markdown"), "mentions": .array([.string("ben"), .string("maya")])]),
+        "ext": .object(["editors": .object(["body.text": .string("mentioned"), "edited_by": .string("ben")])])]
+    server.snapshot.readReceipts = ["general": ["ben": 1792348500000, "maya": 1792348500000]]
+    let root = VStack(alignment: .leading, spacing: 24) {
+        MessageRow(model: model, server: server, message: original)
+        Divider()
+        MessageEditorView(message: original, account: "ada", sharingSupported: true, knownUserIDs: ["ben", "maya"], contextID: "preview", onClose: {}) { _, _ in }
+    }.padding(20).frame(width: 650).background(Color(nsColor: .windowBackgroundColor)).environment(\.colorScheme, .dark)
+    let window = NSWindow(contentRect: NSRect(x: 0, y: 0, width: 650, height: 600), styleMask: [.borderless], backing: .buffered, defer: false)
+    window.isReleasedWhenClosed = false; window.appearance = NSAppearance(named: .darkAqua)
+    let host = NSHostingView(rootView: root)
+    window.contentView = host; window.makeKeyAndOrderFront(nil)
+    defer { window.contentView = nil; window.close() }
+    for _ in 0..<8 { host.layoutSubtreeIfNeeded(); try await Task.sleep(for: .milliseconds(20)) }
+    let bitmap = try #require(host.bitmapImageRepForCachingDisplay(in: host.bounds))
+    host.cacheDisplay(in: host.bounds, to: bitmap)
+    let png = try #require(bitmap.representation(using: .png, properties: [:]))
+    print("EDITING_PREVIEW_DATA " + png.base64EncodedString())
 }

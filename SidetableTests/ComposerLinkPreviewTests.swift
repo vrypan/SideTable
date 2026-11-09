@@ -571,3 +571,22 @@ func liveYouTubeComposerSendIncludesMetadataInWireFrame(warmPreview: Bool) async
     #expect(await transport.posted.count == 1)
     await session.stop()
 }
+
+@MainActor @Test func sharedSaveReconstructsTextOnlyRequestAndRechecksRevocation() async throws {
+    let (model, server, transport, session, root) = try await composerSendFixture()
+    defer { try? FileManager.default.removeItem(at: root); Task { await session.stop() } }
+    server.snapshot.server["capabilities"] = .array([.string("edit"), .string("ext:editors")])
+    let original: JSONObject = ["message_id": .string("500"), "log_id": .string("500"), "room_id": .string("general"),
+        "from": .object(["user_id": .string("alice")]), "body": .object(["text": .string("List @ada"), "mentions": .array([.string("ada")])]),
+        "ext": .object(["editors": .object(["body.text": .string("mentioned")])])]
+    server.snapshot.store.installMessage(original)
+    var edit = MessageEdit(message: original); edit.text = "Updated list"
+    try await model.applyMessageEdit(edit, params: ["deleted": .bool(true), "ext": .object([:])], server: server)
+    let posted = await transport.posted
+    #expect(posted.count == 1)
+    #expect(posted[0].params == ["message_id": .string("500"), "room_id": .string("general"), "body": .object(["text": .string("Updated list")])])
+    var revoked = original; revoked["log_id"] = .string("501"); revoked["ext"] = .object([:])
+    server.snapshot.store.installMessage(revoked)
+    await #expect(throws: MessageEdit.EditError.self) { try await model.applyMessageEdit(edit, params: [:], server: server) }
+    #expect(await transport.posted.count == 1)
+}

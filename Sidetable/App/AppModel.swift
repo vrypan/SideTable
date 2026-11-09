@@ -764,6 +764,9 @@ final class AppModel {
         let uploads: [JSONObject] = files.map { ["kind": .string("upload"), "title": .string($0.name)] }
         if !uploads.isEmpty || !linkEmbeds.isEmpty { body["embeds"] = .array((uploads + linkEmbeds).map(JSONValue.object)) }
         var params: JSONObject = ["body": .object(body)]
+        if !isCommand, draft.shareWithMentions, server.snapshot.supports("edit"), server.snapshot.supports("ext:editors") {
+            params["ext"] = .object(["editors": .object(["body.text": .string("mentioned")])])
+        }
         if server.snapshot.supports("rooms") { params["room_id"] = .string(room) }
         if let reply = draft.replyTo { params["reply_to"] = .object(["message_id": .string(reply)]) }
         // Do not regenerate previews the sender omitted when the message comes
@@ -881,8 +884,15 @@ final class AppModel {
               server.snapshot.supports("edit"), let session = server.session else { throw MessageEdit.EditError.unavailable }
         let account = server.account
         let id = edit.original.string("message_id") ?? ""
-        try MessageEdit.validate(original: edit.original, current: server.snapshot.store.messages[id], account: account)
-        if edit.remoteChanged { _ = try await session.perform("message", params: params) }
+        try MessageEdit.validate(original: edit.original, current: server.snapshot.store.messages[id], account: account, sharedEditing: server.snapshot.supports("ext:editors"))
+        if edit.remoteChanged {
+            let room = edit.original.string("room_id") ?? ""
+            let safeParams = try edit.parameters(knownUserIDs: Set(server.snapshot.store.users.keys).union(server.snapshot.store.members[room] ?? []),
+                protocolVersion: server.snapshot.server["apron"]?.number ?? 10,
+                members: (server.snapshot.store.members[room] ?? []).compactMap { server.snapshot.store.users[$0] },
+                textOnly: edit.original.object("from").string("user_id") != account, sharingSupported: server.snapshot.supports("ext:editors"))
+            _ = try await session.perform("message", params: safeParams)
+        }
         guard server.account == account, server.session === session else { throw MessageEdit.EditError.unavailable }
         do { try linkPreviews.hide(edit.hiddenPreviewURLs, server: server.id, account: account, message: id) }
         catch { globalError = "The edit was saved, but local preview preferences could not be saved: \(error.localizedDescription)" }
@@ -914,8 +924,7 @@ final class AppModel {
         let mentions = message.object("body").strings("mentions").contains(server.account)
         let reply = message.object("reply_to").string("message_id").flatMap { server.snapshot.store.messages[$0] }?.object("from").string("user_id") == server.account
         let key = "\(server.id)/\(server.account)/\(id)"
-        let parent = server.snapshot.store.rooms[room]?.string("parent_room_id") ?? room
-        let muted = ["", room, parent].contains { (server.snapshot.mutedUntil[$0] ?? .distantPast) > Date() }
+        let muted = server.snapshot.notificationsMuted(room: room, mentioned: mentions)
         guard notificationsEnabled, !visible, !muted, mentions || reply, server.snapshot.you.string("status") != "dnd", seenNotifications.insert(key).inserted else { return }
         if seenNotifications.count > 5000 { seenNotifications = [key] }
         let content = UNMutableNotificationContent()

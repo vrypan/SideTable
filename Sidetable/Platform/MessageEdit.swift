@@ -37,9 +37,11 @@ struct MessageEdit {
     let original: JSONObject
     var text: String
     var attachments: [Attachment]
+    var shareWithMentions: Bool
 
     init(message: JSONObject, localPreviews: [JSONObject] = []) {
         original = message
+        shareWithMentions = message.object("ext").object("editors").string("body.text") == "mentioned"
         text = message.object("body").string("text") ?? ""
         attachments = message.object("body").objects("embeds").enumerated().map { Attachment(id: $0.offset, original: $0.element) }
         for preview in localPreviews {
@@ -48,13 +50,14 @@ struct MessageEdit {
         }
     }
 
+    private var sharingChanged: Bool { shareWithMentions != (original.object("ext").object("editors").string("body.text") == "mentioned") }
     var keptAttachments: [Attachment] { attachments.filter { !$0.removed } }
     var changed: Bool {
-        text != (original.object("body").string("text") ?? "") ||
+        sharingChanged || text != (original.object("body").string("text") ?? "") ||
         attachments.contains { $0.removed || $0.value != $0.original }
     }
     var remoteChanged: Bool {
-        text != (original.object("body").string("text") ?? "") ||
+        sharingChanged || text != (original.object("body").string("text") ?? "") ||
         attachments.contains { !$0.localOnly && ($0.removed || $0.value != $0.original) }
     }
     var hiddenPreviewURLs: Set<String> {
@@ -77,8 +80,14 @@ struct MessageEdit {
         attachments[index].removed = false
     }
 
-    func parameters(knownUserIDs: Set<String>, protocolVersion: Double = 10, members: [JSONObject] = []) throws -> JSONObject {
+    func parameters(knownUserIDs: Set<String>, protocolVersion: Double = 10, members: [JSONObject] = [], textOnly: Bool = false, sharingSupported: Bool = false) throws -> JSONObject {
         guard canSave, original.string("message_id") != nil else { throw EditError.emptyMessage }
+        if textOnly {
+            var result = original.filter { ["message_id", "room_id"].contains($0.key) }
+            result["body"] = .object(["text": .string(text)])
+            return result
+        }
+        guard !sharingChanged || sharingSupported else { throw EditError.unavailable }
         var result = original.filter { ["message_id", "room_id", "body", "reply_to", "ext"].contains($0.key) }
         var body = original.object("body")
         if text != (body.string("text") ?? "") {
@@ -92,12 +101,27 @@ struct MessageEdit {
             body["embeds"] = .array(keptAttachments.filter { !$0.localOnly }.map { .object($0.value) })
         }
         result["body"] = .object(body)
+        var ext = result.object("ext")
+        var editors = ext.object("editors")
+        editors.removeValue(forKey: "edited_by")
+        if sharingSupported {
+            if sharingChanged { editors["body.text"] = shareWithMentions ? .string("mentioned") : nil }
+            if editors.isEmpty { ext.removeValue(forKey: "editors") } else { ext["editors"] = .object(editors) }
+        } else { ext.removeValue(forKey: "editors") }
+        if !ext.isEmpty || result["ext"] != nil { result["ext"] = .object(ext) }
         return result
     }
 
-    static func validate(original: JSONObject, current: JSONObject?, account: String) throws {
-        guard original.object("from").string("user_id") == account else { throw EditError.unavailable }
+    static func validate(original: JSONObject, current: JSONObject?, account: String, sharedEditing: Bool = false) throws {
+        guard original.object("from").string("user_id") == account ||
+                (sharedEditing && original.object("ext").object("editors").string("body.text") == "mentioned" && original.object("body").strings("mentions").contains(account)) else { throw EditError.unavailable }
         guard let current, !current.bool("deleted"), current == original else { throw EditError.changed }
+    }
+
+    static func editorID(_ message: JSONObject) -> String? {
+        guard let editor = message.object("ext").object("editors").string("edited_by"), !editor.isEmpty,
+              editor != message.object("from").string("user_id") else { return nil }
+        return editor
     }
 
     enum EditError: LocalizedError {

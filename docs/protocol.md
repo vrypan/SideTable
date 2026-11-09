@@ -5,10 +5,19 @@
 `PROTOCOL.md` is the unmodified upstream specification reviewed for this implementation:
 
 - Repository: https://github.com/shazow/apron
-- Revision: `23636cc4dec5f1b8ef00c0c4768c7f383db4001e`
-- Protocol version: 10; streaming review 2026-11-03. Upstream document updated 2026-10-30.
-- Previous reviewed revision: `24b36eaba4ea1c6910b16fe43cbb26faab104b77` (2026-11-01). Earlier changes are recorded below and in [the v9 migration](../plans/010-protocol-v9.md).
-- License: CC0-1.0 for `PROTOCOL.md`; the upstream MIT license for `EXTENSIONS.md` is reproduced in [third-party notices](../THIRD_PARTY_NOTICES.md). The extension snapshot and 19 replay fixtures remain at `24b36eaba4ea1c6910b16fe43cbb26faab104b77`, with fixture licenses recorded in [third-party notices](../THIRD_PARTY_NOTICES.md).
+- Revision: `687605b61a9f201fa6c6af2f191c6c04e4f4c21e`
+- Protocol version: 10; reviewed 2026-11-08. Upstream document updated 2026-10-30.
+- Previous reviewed revision: `23636cc4dec5f1b8ef00c0c4768c7f383db4001e` (2026-11-03). Earlier changes are recorded below and in [the v9 migration](../plans/010-protocol-v9.md).
+- License: CC0-1.0 for `PROTOCOL.md`; the upstream MIT license for `EXTENSIONS.md` is reproduced in [third-party notices](../THIRD_PARTY_NOTICES.md). The extension snapshot uses the same current revision. The 19 replay fixtures remain at `24b36eaba4ea1c6910b16fe43cbb26faab104b77`, with fixture licenses recorded in [third-party notices](../THIRD_PARTY_NOTICES.md).
+
+## Editing, recovery, mutes, and receipts (2026-11-08)
+
+- `ext:editors`: show `edited_by` attribution. Authors can grant/revoke text editing by current mentioned users in the composer and editor. A grantee's save contains only `body.text` and destination IDs; mention lists, format, embeds, reply context, grants, and server attribution are never sent by that path. Saves revalidate the current snapshot, account, and capability. Unknown grant keys/values confer no access.
+- History `retry_after`: keep applied pages and the last contiguous checkpoint, apply buffered live records, wait for the cooldown, and retry the refused read with the same bounds. Disconnect and cancellation stop the wait. Hard failures remain failures; the older regression cases now use `internal_error`, matching upstream's conformance clarification.
+- Room mutes allow explicit mentions through; global mute and Do Not Disturb still suppress notifications. Replies without an explicit mention remain muted. Push unread counts remain server policy; push registration is still unsupported.
+- `ext:settings.read_receipts`: consume delivered read cursors monotonically and show readers below outgoing messages. No receipt is inferred from the setting, room membership, or absence of activity. Cursors are transient, bounded, and cleared on connection/account changes and room removal. Invisible users are not displayed. The server controls which rooms share receipts; `read_cursors: false` continues to suppress outgoing cursors.
+
+The checked-in replay fixture revision is unchanged. New scripted session tests cover the latest rate-limit behavior rather than treating the wire-session fixtures as reducer replays.
 
 ## Streaming display (2026-11-03)
 

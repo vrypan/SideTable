@@ -103,7 +103,10 @@ struct MessageRow: View {
                         .allowsHitTesting(showHoverActions || showingReactionPicker)
                         .accessibilityHidden(!showHoverActions && !showingReactionPicker)
                     }
-                    if message.string("log_id") != message.string("message_id") { Text("edited").font(.caption2).foregroundStyle(.tertiary) }
+                    if server.snapshot.supports("ext:editors"), let editor = MessageEdit.editorID(message) {
+                        Text(userText: "edited by " + server.snapshot.store.displayName(["user_id": .string(editor)]))
+                            .font(.caption2).foregroundStyle(.secondary).help("@" + editor)
+                    } else if message.string("log_id") != message.string("message_id") { Text("edited").font(.caption2).foregroundStyle(.tertiary) }
                 }
                 if let reply = message.object("reply_to").string("message_id") {
                     let original = server.snapshot.store.messages[reply]
@@ -152,6 +155,16 @@ struct MessageRow: View {
                         } else {
                             AttachmentView(embed: embed, endpoint: URL(string: server.profile.address)!, serverID: server.id, account: server.account, mediaOrigins: server.snapshot.mediaOrigins)
                         }
+                    }
+                    let readers = server.cached ? [] : server.snapshot.readers(of: message, account: server.account)
+                    if !readers.isEmpty {
+                        let names = readers.map { server.snapshot.store.displayName(["user_id": .string($0)]) }
+                        Label {
+                            Text(userText: "Read by " + names.prefix(3).joined(separator: ", ") + (names.count > 3 ? " and \(names.count - 3) others" : ""))
+                        } icon: { Image(systemName: "checkmark.circle") }
+                            .font(.caption2).foregroundStyle(.secondary)
+                            .help(names.joined(separator: ", "))
+                            .accessibilityIdentifier("readReceipt-" + id)
                     }
                     let reactions = server.snapshot.store.reactionSummary(id)
                     if !reactions.isEmpty {
@@ -246,7 +259,7 @@ struct MessageRow: View {
                 actions.append(MessageAction(title: "React…", enabled: canWrite, perform: { showingReactionPicker = true }))
             }
             if server.snapshot.supports("edit") {
-                actions.append(MessageAction(title: "Edit…", enabled: canWrite && editMessage != nil, perform: { editMessage?(message, localPreviews) }))
+                actions.append(MessageAction(title: "Edit…", enabled: canWrite && editMessage != nil && server.snapshot.canEditText(message, account: server.account), perform: { editMessage?(message, localPreviews) }))
                 actions.append(MessageAction(title: "Move to…", enabled: canWrite && server.snapshot.canMove(message), children: {
                     server.rooms.map { room in
                         MessageAction(title: server.title(room.string("room_id") ?? ""), perform: {

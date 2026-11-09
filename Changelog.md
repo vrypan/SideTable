@@ -4,8 +4,15 @@
 
 ### Added
 
+- Attribute shared edits to their editor and let authors allow mentioned users to edit message text. Shared editors cannot change attachments or permissions.
+- Show server-delivered read receipts below outgoing messages.
 - Display streaming append text inline, including Markdown and live text corrections.
 - Open terminal embeds in separate, read-only windows with ANSI colors and cursor updates, for both live streams and saved output. Include stream status, reconnect, and Copy Output controls.
+
+### Fixed
+
+- Resume rate-limited history reads from the refused page, preserving recovered pages and buffered live messages. Cancel cooldown waits on disconnect.
+- Allow explicit mentions through room mutes while retaining global mute and Do Not Disturb behavior.
 
 ## 0.5.2 — 2026-11-01
 

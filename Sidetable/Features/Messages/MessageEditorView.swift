@@ -2,6 +2,8 @@ import SwiftUI
 import ApronCore
 
 struct MessageEditorView: View {
+    let textOnly: Bool
+    let sharingSupported: Bool
     let knownUserIDs: Set<String>
     let members: [JSONObject]
     let protocolVersion: Double
@@ -17,8 +19,10 @@ struct MessageEditorView: View {
     @State private var removal: Int?
     @Environment(\.dismiss) private var dismiss
 
-    init(message: JSONObject, localPreviews: [JSONObject] = [], knownUserIDs: Set<String>, protocolVersion: Double = 10, members: [JSONObject] = [], referenceNames: [String: String] = [:], contextID: String, enabled: Bool = true, keyboardShortcuts: Bool = true, onClose: (() -> Void)? = nil,
+    init(message: JSONObject, localPreviews: [JSONObject] = [], account: String? = nil, sharingSupported: Bool = false, knownUserIDs: Set<String>, protocolVersion: Double = 10, members: [JSONObject] = [], referenceNames: [String: String] = [:], contextID: String, enabled: Bool = true, keyboardShortcuts: Bool = true, onClose: (() -> Void)? = nil,
          save: @escaping @MainActor (MessageEdit, JSONObject) async throws -> Void) {
+        self.textOnly = account != nil && account != message.object("from").string("user_id")
+        self.sharingSupported = sharingSupported
         self.members = members; self.knownUserIDs = knownUserIDs; self.protocolVersion = protocolVersion
         self.enabled = enabled; self.keyboardShortcuts = keyboardShortcuts; self.onClose = onClose
         self.referenceNames = referenceNames
@@ -42,7 +46,14 @@ struct MessageEditorView: View {
                 }, referenceNames: referenceNames, markdown: draft.original.object("body").string("format") == "markdown",
                 returnSends: false, contextID: contextID, autofocus: inline, send: {})
                 .frame(height: inline ? 100 : 150).border(.quaternary).accessibilityLabel("Message text")
-            if !draft.attachments.isEmpty {
+            if textOnly {
+                Text("You can edit this message’s text because its author shared editing with mentioned users.")
+                    .font(.caption).foregroundStyle(.secondary)
+            } else if sharingSupported {
+                Toggle("Allow mentioned users to edit this text", isOn: $draft.shareWithMentions)
+                    .accessibilityIdentifier("shareMessageEditing")
+            }
+            if !textOnly && !draft.attachments.isEmpty {
                 ScrollView {
                     VStack(alignment: .leading, spacing: 8) {
                         ForEach(draft.attachments.indices, id: \.self) { index in
@@ -119,7 +130,7 @@ struct MessageEditorView: View {
         Task { @MainActor in
             defer { saving = false }
             do {
-                let params = try draft.parameters(knownUserIDs: knownUserIDs, protocolVersion: protocolVersion, members: members)
+                let params = try draft.parameters(knownUserIDs: knownUserIDs, protocolVersion: protocolVersion, members: members, textOnly: textOnly, sharingSupported: sharingSupported)
                 try await save(draft, params)
                 close()
             } catch { self.error = error.localizedDescription }
