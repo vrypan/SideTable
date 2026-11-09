@@ -209,3 +209,18 @@ import ApronCore
     model.selectAdjacentThread(forward: false)
     #expect(model.activePanel?.room == "thread-6")
 }
+
+@Test func topScrollRetryRequiresSeparateAttemptsAndIgnoresMomentum() {
+    var retry = TopScrollRetry()
+    func receive(upward: Bool, atTop: Bool, began: Bool, momentum: Bool, timestamp: TimeInterval) -> Bool {
+        retry.receive(upward: upward, atTop: atTop, began: began, momentum: momentum, timestamp: timestamp)
+    }
+    #expect(!receive(upward: true, atTop: true, began: true, momentum: false, timestamp: 1))
+    #expect(!receive(upward: true, atTop: true, began: false, momentum: false, timestamp: 1.1))
+    #expect(!receive(upward: true, atTop: true, began: false, momentum: true, timestamp: 1.2))
+    #expect(receive(upward: true, atTop: true, began: true, momentum: false, timestamp: 2))
+    #expect(!receive(upward: true, atTop: true, began: false, momentum: false, timestamp: 2.1))
+    #expect(!receive(upward: false, atTop: false, began: true, momentum: false, timestamp: 3))
+    #expect(!receive(upward: true, atTop: true, began: false, momentum: false, timestamp: 4))
+    #expect(receive(upward: true, atTop: true, began: false, momentum: false, timestamp: 5))
+}

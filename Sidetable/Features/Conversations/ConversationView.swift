@@ -228,6 +228,26 @@ struct ConversationView: View {
                         model.navigationTiming.mark(.positionReported, server: server.id, room: room)
                     }, positionChanged: { transcriptState.scrollPosition = $0 },
                                                          userScrolled: { transcriptState.userScrolled() },
+                                                         retryAtTop: {
+                        guard searchText.isEmpty, history?.isLoading != true, transcriptState.historyAnchor == nil else { return }
+                        if messages.count > transcriptState.visibleCount {
+                            let anchor = visibleMessages.first?.string("message_id")
+                            _ = transcriptState.revealEarlier(messages: messages)
+                            model.attention.remove(transcriptState.attentionID)
+                            if let anchor { Task { @MainActor in
+                                await Task.yield()
+                                proxy.scrollTo(anchor, anchor: .top)
+                            } }
+                        } else if server.snapshot.supports("history"), history?.hasOlder == true,
+                                  server.snapshot.phase == .ready,
+                                  !server.snapshot.recoveringRooms.contains(server.snapshot.historyKey(room)),
+                                  server.snapshot.cooldown(for: "history") == nil {
+                            transcriptState.scrollPosition = visibleMessages.first?.string("message_id")
+                            transcriptState.beginHistory(messages: messages)
+                            model.attention.remove(transcriptState.attentionID)
+                            Task { await model.loadOlderHistory(room, server: server) }
+                        }
+                    },
                                                          believedAtEnd: transcriptState.atBottom, holdsPosition: !transcriptState.windowActive) { reachedEnd in
                         transcriptState.atBottom = reachedEnd
                         if reachedEnd { markRead() }

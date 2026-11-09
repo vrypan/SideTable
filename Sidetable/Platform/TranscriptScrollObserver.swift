@@ -13,6 +13,7 @@ struct TranscriptScrollObserver: NSViewRepresentable {
     var positionChanged: (String) -> Void = { _ in }
     var userScrolled: () -> Void = {}
     /// What the view currently believes; it may assume "not at the end" on its own.
+    var retryAtTop: () -> Void = {}
     var believedAtEnd: Bool? = nil
     /// While nobody is reading, arrivals stack below the reading position instead of moving it.
     var holdsPosition = false
@@ -27,6 +28,7 @@ struct TranscriptScrollObserver: NSViewRepresentable {
         view.positionReported = positionReported
         view.changed = changed
         view.positionChanged = positionChanged
+        view.retryAtTop = retryAtTop
         view.userScrolled = userScrolled
         view.update(request, believedAtEnd: believedAtEnd, holdsPosition: holdsPosition)
     }
@@ -68,6 +70,10 @@ struct TranscriptScrollObserver: NSViewRepresentable {
         private var pending = false
         private var lastReported: Bool?
         private var stopped = false
+        var retryAtTop: () -> Void = {}
+        private var wheelMonitor: Any?
+        private var topRetry = TopScrollRetry()
+
 
         override func viewDidMoveToWindow() { super.viewDidMoveToWindow(); attach() }
         override func viewDidMoveToSuperview() { super.viewDidMoveToSuperview(); attach() }
@@ -90,6 +96,13 @@ struct TranscriptScrollObserver: NSViewRepresentable {
             guard !stopped, let owner = enclosingScrollView, scroll !== owner else { return }
             NotificationCenter.default.removeObserver(self)
             scroll = owner
+            topRetry = TopScrollRetry()
+            if wheelMonitor == nil {
+                wheelMonitor = NSEvent.addLocalMonitorForEvents(matching: .scrollWheel) { [weak self] event in
+                    self?.observeWheel(event)
+                    return event
+                }
+            }
             owner.contentView.postsBoundsChangedNotifications = true
             owner.documentView?.postsFrameChangedNotifications = true
             NotificationCenter.default.addObserver(self, selector: #selector(boundsChanged), name: NSView.boundsDidChangeNotification, object: owner.contentView)
@@ -97,6 +110,23 @@ struct TranscriptScrollObserver: NSViewRepresentable {
             NotificationCenter.default.addObserver(self, selector: #selector(userScroll), name: NSScrollView.willStartLiveScrollNotification, object: owner)
             NotificationCenter.default.addObserver(self, selector: #selector(scrollEnded), name: NSScrollView.didEndLiveScrollNotification, object: owner)
             schedule()
+        }
+        private func observeWheel(_ event: NSEvent) {
+            guard !stopped, event.scrollingDeltaY != 0, let scroll, event.window === scroll.window,
+                  let content = scroll.window?.contentView,
+                  let hit = content.hitTest(content.convert(event.locationInWindow, from: nil)),
+                  (hit as? NSScrollView ?? hit.enclosingScrollView) === scroll,
+                  let document = scroll.documentView else { return }
+            let visible = scroll.documentVisibleRect
+            let atTop = document.isFlipped ? visible.minY <= document.bounds.minY + 1 : visible.maxY >= document.bounds.maxY - 1
+            if topRetry.receive(upward: event.scrollingDeltaY > 0, atTop: atTop,
+                                began: event.phase.contains(.began), momentum: !event.momentumPhase.isEmpty,
+                                timestamp: event.timestamp) {
+                Task { @MainActor [weak self] in
+                    guard let self, !self.stopped else { return }
+                    self.retryAtTop()
+                }
+            }
         }
         @objc private func userScroll() {
             following = false; needsEndPosition = false; pinnedToEnd = false
@@ -216,7 +246,11 @@ struct TranscriptScrollObserver: NSViewRepresentable {
                 }
             }
         }
-        func stop() { stopped = true; following = false; positionTask?.cancel(); NotificationCenter.default.removeObserver(self) }
+        func stop() {
+            stopped = true; following = false; positionTask?.cancel()
+            if let wheelMonitor { NSEvent.removeMonitor(wheelMonitor); self.wheelMonitor = nil }
+            NotificationCenter.default.removeObserver(self)
+        }
         deinit { NotificationCenter.default.removeObserver(self) }
     }
 }
@@ -232,3 +266,21 @@ struct TranscriptMessageAnchor: NSViewRepresentable {
     }
 }
 
+
+/// Count deliberate upward attempts, not individual trackpad or momentum events.
+struct TopScrollRetry {
+    private var armed = false
+    private var countedGesture = false
+    private var lastEvent: TimeInterval = -.infinity
+    mutating func receive(upward: Bool, atTop: Bool, began: Bool, momentum: Bool, timestamp: TimeInterval) -> Bool {
+        if began || timestamp - lastEvent > 0.3 { countedGesture = false }
+        lastEvent = timestamp
+        guard !momentum else { return false }
+        guard upward, atTop else { armed = false; return false }
+        guard !countedGesture else { return false }
+        countedGesture = true
+        if armed { armed = false; return true }
+        armed = true
+        return false
+    }
+}

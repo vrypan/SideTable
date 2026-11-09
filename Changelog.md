@@ -4,6 +4,8 @@
 
 ### Added
 
+- Reveal or load older messages on a second upward scroll attempt at the top of the transcript, preserving the reading position.
+
 - Render Markdown task-list checkboxes and tables, including aligned columns and rich cell content. People allowed to edit a message can toggle its tasks directly.
 
 - Attribute shared edits to their editor and let authors allow mentioned users to edit message text. Shared editors cannot change attachments or permissions.
