@@ -19,13 +19,55 @@ enum MarkdownImageAttribute: AttributedStringKey {
 }
 
 struct MessageBlock: Identifiable {
-    enum Kind: Equatable { case paragraph, paragraphGroup, heading(Int), code(String), image(String), rule }
+    enum Kind: Equatable { case paragraph, paragraphGroup, heading(Int), code(String), image(String), rule, table }
     let id: Int
     let kind: Kind
     var text: AttributedString
     var indent: Int = 0
     var quote: Bool = false
     var marker: String = ""
+    var task: MarkdownTask?
+    var table: MarkdownTable?
+}
+
+enum MarkdownCellAlignmentAttribute: AttributedStringKey {
+    typealias Value = Int
+    static let name = "SideTableMarkdownCellAlignment"
+}
+
+struct MarkdownTable {
+    enum Alignment { case left, center, right }
+    var alignments: [Alignment]
+    var rows: [[AttributedString]]
+}
+
+struct MarkdownTask: Equatable {
+    let checked: Bool
+    let byteOffset: Int?
+
+    init?(item: ListItem, bytes: [UInt8], starts: [Int]) {
+        guard item.child(at: 0) is Paragraph else { return nil }
+        guard let start = item.range?.lowerBound, start.line > 0, start.line <= starts.count else {
+            return nil
+        }
+        let offset = starts[start.line - 1] + start.column - 1
+        guard offset >= 0, offset < bytes.count else { return nil }
+        let line = String(decoding: bytes[offset...].prefix { $0 != 10 && $0 != 13 }, as: UTF8.self)
+        let regex = try! NSRegularExpression(pattern: #"^(?:[-+*]|[0-9]+[.)])[ \t]+\[([ xX])\](?=[ \t]|$)"#)
+        guard let match = regex.firstMatch(in: line, range: NSRange(line.startIndex..., in: line)),
+              let range = Range(match.range(at: 1), in: line) else { return nil }
+        checked = line[range] != " "
+        byteOffset = offset + line[..<range.lowerBound].utf8.count
+    }
+
+    func toggled(in source: String) -> String? {
+        var bytes = Array(source.utf8)
+        guard let byteOffset, byteOffset > 0, byteOffset + 1 < bytes.count,
+              bytes[byteOffset - 1] == 91, bytes[byteOffset + 1] == 93,
+              checked ? [UInt8(120), 88].contains(bytes[byteOffset]) : bytes[byteOffset] == 32 else { return nil }
+        bytes[byteOffset] = checked ? 32 : 120
+        return String(bytes: bytes, encoding: .utf8)
+    }
 }
 
 /// Paragraph geometry carried through the parsed-text cache into native rendering.
@@ -78,7 +120,7 @@ extension MessageBlock {
             pending.removeAll(keepingCapacity: true)
         }
         for block in blocks {
-            if block.kind == .paragraph && !block.quote { pending.append(block) }
+            if block.kind == .paragraph && !block.quote && block.task == nil { pending.append(block) }
             else { flush(); result.append(block) }
         }
         flush()
@@ -208,6 +250,11 @@ struct MessageMarkdown {
             guard depth <= Self.maximumDepth, count <= 4096 else { blocks = fallback(); displayBlocks = blocks; usedFallback = true; return }
             stack.append(contentsOf: node.children.map { ($0, depth + 1) })
         }
+        let sourceBytes = Array(source.utf8)
+        var lineStarts = [0]
+        for (index, byte) in sourceBytes.enumerated() {
+            if byte == 10 || (byte == 13 && (index + 1 == sourceBytes.count || sourceBytes[index + 1] != 10)) { lineStarts.append(index + 1) }
+        }
         var result: [MessageBlock] = []
         var imageIndex = 0
         func inline(_ node: any Markup, mentions: Bool = true) -> AttributedString {
@@ -268,12 +315,37 @@ struct MessageMarkdown {
             case let html as HTMLBlock: append(.paragraph, AttributedString(html.rawHTML))
             case is BlockQuote:
                 for child in node.children { visit(child, indent: indent, quote: true) }
+            case let table as Markdown.Table:
+                let rows = [table.head.children.map { inline($0) }] + table.body.children.map { row in row.children.map { inline($0) } }
+                let alignments: [MarkdownTable.Alignment] = table.columnAlignments.map {
+                    switch $0 { case .center: return .center; case .right: return .right; default: return .left }
+                }
+                result.append(MessageBlock(id: result.count, kind: .table, text: AttributedString(), indent: indent,
+                                           quote: quote, marker: marker, table: MarkdownTable(alignments: alignments, rows: rows)))
             case is UnorderedList, is OrderedList:
                 let start = (node as? OrderedList).map { Int($0.startIndex) }
                 for (offset, item) in node.children.enumerated() {
+                    let task = (item as? ListItem).flatMap { MarkdownTask(item: $0, bytes: sourceBytes, starts: lineStarts) }
                     let label = start.map { "\($0 + offset)." } ?? "•"
                     for (index, child) in item.children.enumerated() {
-                        visit(child, indent: indent + 1, quote: quote, marker: index == 0 ? label : "")
+                        let first = result.count
+                        visit(child, indent: indent + 1, quote: quote, marker: index == 0 && task == nil ? label : "")
+                        if index == 0, let task {
+                            if result.count == first { append(.paragraph, AttributedString()) }
+                            // cmark's task extension misses markers inside some quoted lists.
+                            if (item as? ListItem)?.checkbox == nil {
+                                var content = result[first].text
+                                if String(content.characters).hasPrefix(task.checked ? "[x]" : "[ ]") || String(content.characters).hasPrefix("[X]") {
+                                    let end = content.characters.index(content.startIndex, offsetBy: 3)
+                                    content.removeSubrange(content.startIndex..<end)
+                                    while let first = content.characters.first, first == " " || first == "\t" {
+                                        content.removeSubrange(content.startIndex..<content.characters.index(after: content.startIndex))
+                                    }
+                                    result[first].text = content
+                                }
+                            }
+                            result[first].task = task
+                        }
                     }
                 }
             case is Markdown.Document, is ListItem:
@@ -319,7 +391,7 @@ struct MessageMarkdown {
         let cost = source.utf8.count + (endpoint?.utf8.count ?? 0) + 256
             + roomNames.reduce(0) { $0 + $1.key.utf8.count + $1.value.utf8.count + 128 }
             + mentionNames.reduce(0) { $0 + $1.key.utf8.count + $1.value.utf8.count + 128 }
-            + (parsed.blocks + parsed.displayBlocks).reduce(0) { $0 + String($1.text.characters).utf8.count + $1.text.runs.count * 256 + $1.imageSourceBytes + 128 }
+            + (parsed.blocks + parsed.displayBlocks).reduce(0) { $0 + String($1.text.characters).utf8.count + $1.text.runs.count * 256 + $1.imageSourceBytes + $1.tableBytes + 128 }
         guard cost <= byteLimit else { return parsed }
         // A linear scan is cheap beside the parse that precedes every insertion.
         while entries.count >= limit || retainedBytes + cost > byteLimit,
@@ -351,6 +423,7 @@ struct MarkdownMessageView: View {
     var emojiStore: CustomEmojiStore? = nil
     // Kept injectable for before/after rendering benchmarks.
     var mergeParagraphs = true
+    var toggleTask: ((MarkdownTask) -> Void)? = nil
     var body: some View {
         let _ = RenderProfile.count("markdownBody")
         let parsed = MessageMarkdownCache.shared.parsed(source, endpoint: endpoint, mentionNames: mentionNames, roomNames: roomNames)
@@ -358,9 +431,20 @@ struct MarkdownMessageView: View {
             ForEach(mergeParagraphs ? parsed.displayBlocks : parsed.blocks) { block in
                 HStack(alignment: .top, spacing: 7) {
                     if block.quote { Rectangle().fill(.secondary.opacity(0.4)).frame(width: 3) }
+                    if let task = block.task {
+                        Button { toggleTask?(task) } label: {
+                            Image(systemName: task.checked ? "checkmark.square" : "square")
+                        }
+                        .buttonStyle(.plain).foregroundStyle(.secondary)
+                        .disabled(toggleTask == nil || task.byteOffset == nil)
+                        .accessibilityLabel("Task: " + String(block.text.characters))
+                        .accessibilityValue(task.checked ? "Checked" : "Unchecked")
+                        .help(toggleTask == nil ? "Only people allowed to edit this message can change tasks" : "Toggle task")
+                    }
                     if !block.marker.isEmpty { Text(userText: block.marker).foregroundStyle(.secondary).frame(minWidth: 18, alignment: .trailing) }
                     content(block).frame(maxWidth: .infinity, alignment: .leading)
-                }.padding(.leading, CGFloat(max(0, block.indent - 1)) * 16)
+                }.fixedSize(horizontal: false, vertical: true)
+                    .padding(.leading, CGFloat(max(0, block.indent - 1)) * 16)
             }
         }
         .font(.system(size: size))
@@ -372,8 +456,57 @@ struct MarkdownMessageView: View {
             return MessageNavigation.open(url, relativeTo: endpoint, review: reviewLink)
         })
     }
+    private func cellParts(_ text: AttributedString) -> [MessageBlock] {
+        var parts: [MessageBlock] = []
+        var pending = AttributedString()
+        for run in text.runs {
+            if let image = run[MarkdownImageAttribute.self] {
+                if !pending.characters.isEmpty {
+                    parts.append(MessageBlock(id: parts.count, kind: .paragraph, text: pending)); pending = AttributedString()
+                }
+                parts.append(MessageBlock(id: parts.count, kind: .image(image.source), text: AttributedString(text[run.range])))
+            } else { pending += AttributedString(text[run.range]) }
+        }
+        if !pending.characters.isEmpty { parts.append(MessageBlock(id: parts.count, kind: .paragraph, text: pending)) }
+        return parts
+    }
+    private func tableCell(_ text: AttributedString, header: Bool, alignment: MarkdownTable.Alignment) -> some View {
+        var aligned = text
+        aligned[MarkdownCellAlignmentAttribute.self] = alignment == .right ? NSTextAlignment.right.rawValue : alignment == .center ? NSTextAlignment.center.rawValue : NSTextAlignment.left.rawValue
+        return
+        VStack(alignment: .leading, spacing: 4) {
+            ForEach(cellParts(aligned)) { part in
+                if case .image(let source) = part.kind {
+                    RemoteImageCard(source: source, alt: String(part.text.characters), endpoint: endpoint)
+                } else {
+                    EmojiMessageText(text: part.text, size: size, semibold: header, store: emojiStore)
+                }
+            }
+        }
+    }
     @ViewBuilder private func content(_ block: MessageBlock) -> some View {
         switch block.kind {
+        case .table:
+            if let table = block.table {
+                ScrollView(.horizontal) {
+                    Grid(alignment: .topLeading, horizontalSpacing: 0, verticalSpacing: 0) {
+                        ForEach(table.rows.indices, id: \.self) { row in
+                            GridRow {
+                                ForEach(table.rows[row].indices, id: \.self) { column in
+                                    let alignment = table.alignments.indices.contains(column) ? table.alignments[column] : .left
+                                    tableCell(table.rows[row][column], header: row == 0, alignment: alignment)
+                                        .frame(minWidth: 60, maxWidth: 280, alignment: alignment == .right ? .trailing : alignment == .center ? .center : .leading)
+                                        .padding(8)
+                                        .frame(maxHeight: .infinity, alignment: .topLeading)
+                                        .background(row == 0 ? Color.secondary.opacity(0.15) : Color.secondary.opacity(row.isMultiple(of: 2) ? 0.06 : 0.02))
+                                        .overlay(Rectangle().stroke(.separator, lineWidth: 0.5))
+                                        .gridColumnAlignment(alignment == .right ? .trailing : alignment == .center ? .center : .leading)
+                                }
+                            }
+                        }
+                    }.padding(1)
+                }.accessibilityLabel("Table")
+            }
         case .rule: Rectangle().fill(.separator).frame(height: 1).padding(.vertical, 4)
         case .code(let language):
             VStack(alignment: .leading, spacing: 6) {
@@ -403,6 +536,18 @@ struct MarkdownMessageView: View {
 
 
 private extension MessageBlock {
+    var tableBytes: Int {
+        guard let table else { return 0 }
+        var bytes = 0
+        for row in table.rows {
+            for cell in row {
+                bytes += String(cell.characters).utf8.count
+                bytes += cell.runs.count * 256 + 128
+                for run in cell.runs { bytes += run[MarkdownImageAttribute.self]?.source.utf8.count ?? 0 }
+            }
+        }
+        return bytes
+    }
     var imageSourceBytes: Int {
         if case .image(let source) = kind { return source.utf8.count }
         return 0

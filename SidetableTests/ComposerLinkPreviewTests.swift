@@ -590,3 +590,26 @@ func liveYouTubeComposerSendIncludesMetadataInWireFrame(warmPreview: Bool) async
     await #expect(throws: MessageEdit.EditError.self) { try await model.applyMessageEdit(edit, params: [:], server: server) }
     #expect(await transport.posted.count == 1)
 }
+
+@MainActor @Test func taskToggleSavesSharedTextOnlyAndRejectsStaleMessage() async throws {
+    let (model, server, transport, session, root) = try await composerSendFixture()
+    defer { try? FileManager.default.removeItem(at: root); Task { await session.stop() } }
+    server.snapshot.server["capabilities"] = .array([.string("edit"), .string("ext:editors")])
+    let text = "@ada\n\n- [ ] Ship 👋\n- [x] Review"
+    let original: JSONObject = ["message_id": .string("500"), "log_id": .string("500"), "room_id": .string("general"),
+        "from": .object(["user_id": .string("alice")]),
+        "body": .object(["text": .string(text), "format": .string("markdown"), "mentions": .array([.string("ada")])]),
+        "ext": .object(["editors": .object(["body.text": .string("mentioned")])])]
+    server.snapshot.store.installMessage(original)
+    let task = try #require(MessageMarkdown(text).blocks.compactMap(\.task).first)
+    var edit = MessageEdit(message: original)
+    edit.text = try #require(task.toggled(in: text))
+    try await model.applyMessageEdit(edit, params: [:], server: server)
+    let posted = await transport.posted
+    #expect(posted.count == 1)
+    #expect(posted[0].params?.object("body") == ["text": .string("@ada\n\n- [x] Ship 👋\n- [x] Review")])
+    var current = original; current["log_id"] = .string("501")
+    server.snapshot.store.installMessage(current)
+    await #expect(throws: MessageEdit.EditError.self) { try await model.applyMessageEdit(edit, params: [:], server: server) }
+    #expect(await transport.posted.count == 1)
+}

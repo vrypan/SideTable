@@ -1,5 +1,6 @@
 import Foundation
 import AppKit
+import SwiftUI
 import Testing
 import ApronCore
 @testable import Sidetable
@@ -423,4 +424,57 @@ import ApronCore
     let parsed = MessageMarkdown("![one](https://example.com/image)![two](https://example.com/image)")
     #expect(parsed.blocks.count == 2)
     #expect(parsed.blocks.map { String($0.text.characters) } == ["one", "two"])
+}
+
+@Test func markdownTasksPreserveStateAndToggleOnlyTheSourceMarker() throws {
+    let source = "Préface 👋\r\n\r\n- [ ] **Todo**\r\n  - [X] nested\r\n\r\n> 3. [x] quoted\r\n\r\n```\n- [ ] literal\n```"
+    let parsed = MessageMarkdown(source)
+    let tasks = parsed.blocks.compactMap(\.task)
+    try #require(tasks.count == 3)
+    #expect(tasks.map(\.checked) == [false, true, true])
+    #expect(parsed.displayBlocks.compactMap(\.task).count == 3)
+    #expect(try #require(tasks.first).toggled(in: source) == source.replacingOccurrences(of: "[ ] **Todo**", with: "[x] **Todo**"))
+    #expect(tasks[1].toggled(in: source) == source.replacingOccurrences(of: "[X] nested", with: "[ ] nested"))
+    #expect(tasks[2].toggled(in: source) == source.replacingOccurrences(of: "[x] quoted", with: "[ ] quoted"))
+    #expect(tasks[0].toggled(in: "unrelated") == nil)
+    #expect(MessageMarkdown("- ordinary\n\n`- [ ] code`\n\n\\- [ ] escaped").blocks.allSatisfy { $0.task == nil })
+}
+
+@Test func markdownTablesKeepAlignmentRichCellsAndInertHTML() throws {
+    let parsed = MessageMarkdown("| Name | Count | Notes |\n| :--- | ---: | :---: |\n| **Ada** | 2 | ~~old~~ [link](https://example.com) |\n| ![alt](https://example.com/image) | 3 | <b>literal</b> |")
+    let table = try #require(parsed.blocks.first?.table)
+    #expect(parsed.blocks.first?.kind == .table)
+    #expect(table.alignments == [.left, .right, .center])
+    #expect(table.rows.count == 3)
+    #expect(String(table.rows[1][0].characters) == "Ada")
+    #expect(table.rows[1][0].runs.contains { $0.inlinePresentationIntent?.contains(.stronglyEmphasized) == true })
+    #expect(table.rows[1][2].runs.compactMap(\.link) == [URL(string: "https://example.com")!])
+    #expect(table.rows[2][0].runs.contains { $0[MarkdownImageAttribute.self]?.source == "https://example.com/image" })
+    #expect(String(table.rows[2][2].characters) == "<b>literal</b>")
+    #expect(parsed.displayBlocks.first?.table?.rows.count == 3)
+}
+
+@MainActor @Test func renderGFMPreview() async throws {
+    guard ProcessInfo.processInfo.environment["SIDETABLE_GFM_PREVIEW"] == "1" else { return }
+    let source = "# Project checklist\n\n- [x] **Task lists** with checked state\n- [ ] Tables with aligned columns\n  - [x] Nested task\n\n| Feature | Status | Count |\n| :--- | :---: | ---: |\n| **Task lists** | Ready | 12 |\n| [Tables](https://example.com) | Ready | 3 |\n| Unicode 👋 | ~~Old~~ New | 125 |\n\n> - [ ] Quoted task\n\n<script>literal HTML</script>"
+    let root = MarkdownMessageView(source: source, size: 15, toggleTask: { _ in })
+        .padding(20).frame(width: 620).background(Color(nsColor: .windowBackgroundColor)).environment(\.colorScheme, .dark)
+    let window = NSWindow(contentRect: NSRect(x: 0, y: 0, width: 620, height: 560), styleMask: [.borderless], backing: .buffered, defer: false)
+    window.isReleasedWhenClosed = false; window.appearance = NSAppearance(named: .darkAqua)
+    let host = NSHostingView(rootView: root)
+    window.contentView = host; window.makeKeyAndOrderFront(nil)
+    defer { window.contentView = nil; window.close() }
+    for _ in 0..<8 { host.layoutSubtreeIfNeeded(); try await Task.sleep(for: .milliseconds(20)) }
+    let bitmap = try #require(host.bitmapImageRepForCachingDisplay(in: host.bounds))
+    host.cacheDisplay(in: host.bounds, to: bitmap)
+    let png = try #require(bitmap.representation(using: .png, properties: [:]))
+    print("GFM_PREVIEW_DATA " + png.base64EncodedString())
+}
+
+@MainActor @Test func tableAlignmentReachesNativeText() throws {
+    var text = AttributedString("125")
+    text[MarkdownCellAlignmentAttribute.self] = NSTextAlignment.right.rawValue
+    let native = MessageTextStyle(size: 14).attributed(text)
+    let style = try #require(native.attribute(.paragraphStyle, at: 0, effectiveRange: nil) as? NSParagraphStyle)
+    #expect(style.alignment == .right)
 }

@@ -157,3 +157,9 @@ On servers offering shared editing, enable **Allow mentioned users to edit this 
 When a server shares read positions, your messages show **Read by …** below their content; hover for the full list. A missing receipt does not mean the message is unread. Availability depends on server policy, often limited to private rooms, and invisible users are not shown. Receipt state clears on disconnect and is restored only from newly delivered server activity.
 
 Room mutes still allow notifications for explicit mentions of you, including in that room's threads. Global mute and Do Not Disturb continue to silence them. Replies without a mention remain silenced by room mutes.
+
+## Markdown messages
+
+Messages support headings, emphasis, strikethrough, links, images, nested lists, blockquotes, code blocks, task lists, and tables. Tables preserve column alignment and inline formatting; wide tables scroll horizontally. Images inside table cells use the same media-loading consent as other Markdown images. Raw HTML remains literal text, and links retain SideTable’s existing destination restrictions.
+
+Task items written as `- [ ]` and `- [x]` display unchecked and checked boxes. Click a box to save a normal message edit when you have editing permission, including permission granted through shared editing. Boxes are read-only in cached messages, streaming messages, or when editing is unavailable. If the message changes before your edit is submitted, SideTable rejects the stale edit rather than overwriting it.

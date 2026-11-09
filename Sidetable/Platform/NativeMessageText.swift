@@ -213,6 +213,11 @@ struct MessageTextStyle: Hashable {
             if intent.contains(.stronglyEmphasized) { font = NSFontManager.shared.convert(font, toHaveTrait: .boldFontMask) }
             if intent.contains(.emphasized) { font = NSFontManager.shared.convert(font, toHaveTrait: .italicFontMask) }
             var attributes: [NSAttributedString.Key: Any] = [.font: font, .foregroundColor: NSColor.labelColor, .paragraphStyle: paragraph]
+            if let value = run[MarkdownCellAlignmentAttribute.self], let alignment = NSTextAlignment(rawValue: value) {
+                let aligned = paragraph.mutableCopy() as! NSMutableParagraphStyle
+                aligned.alignment = alignment
+                attributes[.paragraphStyle] = aligned
+            }
             if let layout = run[MessageParagraphAttribute.self] {
                 let native = paragraph.mutableCopy() as! NSMutableParagraphStyle
                 let leading = CGFloat(max(0, layout.indent - 1)) * 16

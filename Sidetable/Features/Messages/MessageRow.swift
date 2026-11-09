@@ -16,6 +16,7 @@ struct MessageRow: View {
     @State private var showingProfile = false
     @State private var showingSource = false
     @State private var deleting = false
+    @State private var togglingTask = false
     @State private var showingReactionPicker = false
     @State private var menuHighlight = MessageMenuHighlight()
     @State private var isHovered = false
@@ -121,7 +122,7 @@ struct MessageRow: View {
                 if message.bool("deleted") { Text("Message deleted").italic().foregroundStyle(.tertiary) }
                 else {
                     if message.object("body").string("format") == "markdown" {
-                        MarkdownMessageView(source: displayedText, size: model.messageSize, mentionNames: mentionNames, roomNames: server.roomReferenceNames(in: displayedText), endpoint: server.profile.address, reviewLink: { model.receiveLink($0, from: server) }, showMention: { selectedUserProfile = $0 }, emojiStore: server.emojis)
+                        markdownBody
                             .id(server.account + "/" + id)
                     } else { EmojiMessageText(text: MessageTextDisplay.attributed(displayedText, names: mentionNames, roomNames: server.roomReferenceNames(in: displayedText)), size: model.messageSize, store: server.emojis) }
                     if appendEmbed != nil {
@@ -242,6 +243,27 @@ struct MessageRow: View {
                 }
             }
 
+    }
+    private var markdownBody: some View {
+        MarkdownMessageView(source: displayedText, size: model.messageSize, mentionNames: mentionNames,
+                            roomNames: server.roomReferenceNames(in: displayedText), endpoint: server.profile.address,
+                            reviewLink: { model.receiveLink($0, from: server) }, showMention: { selectedUserProfile = $0 },
+                            emojiStore: server.emojis, toggleTask: canToggleTask ? { task in toggleTask(task) } : nil)
+    }
+    private var canToggleTask: Bool {
+        canWrite && !model.preview && !togglingTask && appendEmbed == nil && editMessage != nil &&
+            server.snapshot.canEditText(message, account: server.account)
+    }
+    private func toggleTask(_ task: MarkdownTask) {
+        guard canToggleTask, let updated = task.toggled(in: text) else { return }
+        var edit = MessageEdit(message: message, localPreviews: localPreviews)
+        edit.text = updated
+        togglingTask = true
+        Task { @MainActor in
+            defer { togglingTask = false }
+            do { try await model.applyMessageEdit(edit, params: [:], server: server) }
+            catch { server.error = error.localizedDescription }
+        }
     }
     private var messageActions: [MessageAction] {
         var actions = [
