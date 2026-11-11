@@ -4,18 +4,18 @@
 
 ### Added
 
-- Reveal or load older messages on a second upward scroll attempt at the top of the transcript, preserving the reading position.
-
-- Render Markdown task-list checkboxes and tables, including aligned columns and rich cell content. People allowed to edit a message can toggle its tasks directly.
-
-- Attribute shared edits to their editor and let authors allow mentioned users to edit message text. Shared editors cannot change attachments or permissions.
+- Reveal earlier cached messages or load older history on a second upward scroll attempt at the top of a conversation. Preserve the reading position and ignore trackpad momentum when counting attempts.
+- Render Markdown task-list checkboxes and tables with aligned columns, formatted text, links, and images. People allowed to edit a message can toggle its checkboxes directly.
+- Let authors allow mentioned users to edit message text, and show who made a shared edit. Shared editors cannot change attachments or editing permissions.
 - Show server-delivered read receipts below outgoing messages.
-- Display streaming append text inline, including Markdown and live text corrections.
-- Open terminal embeds in separate, read-only windows with ANSI colors and cursor updates, for both live streams and saved output. Include stream status, reconnect, and Copy Output controls.
+- Display streaming text inline, including Markdown and live text corrections.
+- Open terminal embeds in separate, read-only windows with ANSI colors and cursor updates, for both live streams and saved output. Include stream status, reconnect, and Copy Output controls. Terminal output runs without a shell and cannot execute commands.
+
+### Changed
+
+- Improve transcript scrolling and reduce interruptions from activity in other rooms. Unchanged message rows no longer re-render for unrelated arrivals; edits, reactions, profiles, references, and permissions still update normally.
 
 ### Fixed
-
-- Improve transcript scrolling by removing unnecessary scroll-target registration. Keep unchanged message rows from re-rendering when other messages arrive, while preserving updates to edits, reactions, profiles, references, and permissions.
 
 - Resume rate-limited history reads from the refused page, preserving recovered pages and buffered live messages. Cancel cooldown waits on disconnect.
 - Allow explicit mentions through room mutes while retaining global mute and Do Not Disturb behavior.
