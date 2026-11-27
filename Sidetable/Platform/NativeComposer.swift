@@ -430,15 +430,18 @@ final class ComposerTextView: NSTextView {
     private func showCommandCompletions(_ state: CommandCompletion.State) {
         guard let window, let line = commandLine else { return }
         let panel = completionPanel ?? CompletionPanel(contentRect: .zero, styleMask: [.borderless, .nonactivatingPanel], backing: .buffered, defer: false)
-        let host = NSHostingView(rootView: CommandCompletionView(state: state, selected: selectedSuggestion, context: commands, line: line) { [weak self] in
+        let start = firstRect(forCharacterRange: NSRange(location: 0, length: 0), actualRange: nil)
+        let screen = window.screen?.visibleFrame ?? window.frame
+        // Use the room above the composer, so every command fits when it can.
+        let room = screen.maxY - (start.maxY + 6) - CommandCompletionView.chromeHeight
+        let host = NSHostingView(rootView: CommandCompletionView(state: state, selected: selectedSuggestion, context: commands, line: line,
+                                                                 maxListHeight: max(CommandCompletionView.minimumListHeight, room)) { [weak self] in
             self?.chooseCommand($0)
         })
         panel.contentView = host
         panel.hasShadow = true; panel.isOpaque = false; panel.backgroundColor = .clear
         panel.hidesOnDeactivate = true
         let size = host.fittingSize
-        let start = firstRect(forCharacterRange: NSRange(location: 0, length: 0), actualRange: nil)
-        let screen = window.screen?.visibleFrame ?? window.frame
         panel.setFrame(NSRect(x: min(max(start.minX - 6, screen.minX), screen.maxX - size.width),
             y: min(start.maxY + 6, screen.maxY - size.height), width: size.width, height: size.height), display: true)
         if completionPanel == nil { window.addChildWindow(panel, ordered: .above); completionPanel = panel }
@@ -496,8 +499,12 @@ struct CommandCompletionView: View {
     let selected: Int
     let context: CommandContext
     let line: String
+    var maxListHeight: CGFloat = 480
     let choose: (Int) -> Void
 
+    /// Breadcrumb, usage strip, key legend and dividers, around the list.
+    static let chromeHeight: CGFloat = 150
+    static let minimumListHeight: CGFloat = 140
     private let mono = Font.system(size: 13, design: .monospaced)
     private let rowHeight: CGFloat = 28, headerHeight: CGFloat = 24
 
@@ -519,8 +526,13 @@ struct CommandCompletionView: View {
                             }
                         }.padding(4)
                     }
-                    .frame(height: min(listHeight, 264))
-                    .onAppear { if state.items.indices.contains(selected) { proxy.scrollTo(state.items[selected].id) } }
+                    .frame(height: min(listHeight, maxListHeight))
+                    .onAppear {
+                        guard state.items.indices.contains(selected) else { return }
+                        // After layout, or the scroll view has no content to move yet.
+                        let id = state.items[selected].id
+                        DispatchQueue.main.async { proxy.scrollTo(id) }
+                    }
                 }
             }
             if let usage {
@@ -576,10 +588,11 @@ struct CommandCompletionView: View {
                     Text(item.detail).font(.system(size: 12.5)).foregroundStyle(.secondary).lineLimit(1)
                     Spacer(minLength: 0)
                 case .word:
+                    // Names never truncate; the description gives way.
                     (Text(String(item.label.prefix(item.typed))).foregroundColor(.accentColor)
                         + Text(String(item.label.dropFirst(item.typed)))
                         + Text(item.more > 0 ? "  › \(item.more) more" : "").font(.system(size: 11)).foregroundColor(.secondary))
-                        .font(mono).lineLimit(1).frame(minWidth: 140, alignment: .leading)
+                        .font(mono).lineLimit(1).fixedSize().frame(minWidth: 140, alignment: .leading)
                         .opacity(item.blocked ? 0.45 : 1)
                     Text(item.detail).font(.system(size: 12.5)).foregroundStyle(.secondary)
                         .lineLimit(1).truncationMode(.tail).opacity(item.blocked ? 0.45 : 1)
