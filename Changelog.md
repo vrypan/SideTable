@@ -1,5 +1,11 @@
 # Changelog
 
+## Unreleased
+
+### Fixed
+
+- Clear a room's title when it is emptied in Edit Room. Servers now keep fields that an edit leaves out, so the title is sent empty instead of omitted.
+
 ## 0.5.3 — 2026-11-11
 
 ### Added

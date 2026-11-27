@@ -157,7 +157,7 @@ struct BrowseRoomsView: View {
             List(rooms, id: \.self) { room in
                 HStack {
                     VStack(alignment: .leading, spacing: 3) {
-                        Text(userText: room.string("title") ?? room.string("room_id") ?? "Room").fontWeight(.medium)
+                        Text(userText: room.string("title").flatMap { $0.isEmpty ? nil : $0 } ?? room.string("room_id") ?? "Room").fontWeight(.medium)
                         Text(userText: room.string("description") ?? "").font(.caption).foregroundStyle(.secondary).lineLimit(2)
                     }
                     Spacer()
@@ -328,14 +328,13 @@ struct UpdateSettingsView: View {
 }
 
 
-/// Room edits replace client fields; preserve privacy and extensions when changing text.
+/// `room_set` merges: an omitted field keeps its value, and an empty value
+/// clears it. Earlier versions also keep an omitted `private` and merge `ext`.
 enum RoomDetails {
     static func editParameters(_ original: JSONObject, title: String, description: String) -> JSONObject {
-        var result: JSONObject = ["room_id": original["room_id"] ?? .null, "description": .string(description)]
-        // An empty title is omitted, leaving the room untitled.
-        if !title.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty { result["title"] = .string(title) }
-        for field in ["private", "ext"] { result[field] = original[field] }
-        return result
+        let cleared = title.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty
+        return ["room_id": original["room_id"] ?? .null, "title": .string(cleared ? "" : title),
+                "description": .string(description)]
     }
 
     /// Untitled private top-level rooms are shown by their participants; other

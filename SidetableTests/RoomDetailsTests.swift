@@ -20,17 +20,14 @@ import ApronCore
     }
 }
 
-@Test func roomTextEditsPreservePrivacyAndExtensionsWithoutResendingDeliveryFields() {
+@Test func roomTextEditsSendOnlyTextFields() {
     let original: JSONObject = ["room_id": .string("private"), "title": .string("Old"), "description": .string("Old description"),
         "private": .bool(true), "parent_room_id": .string("general"), "log_id": .string("100"),
         "members": .array([.object(["user_id": .string("ada")])]), "member_count": .number(10),
         "ext": .object(["custom": .object(["value": .string("preserved")])])]
     let params = RoomDetails.editParameters(original, title: "Updated", description: "")
-    #expect(params == ["room_id": .string("private"), "title": .string("Updated"), "description": .string(""),
-                       "private": .bool(true), "ext": original["ext"]!])
+    #expect(params == ["room_id": .string("private"), "title": .string("Updated"), "description": .string("")])
     #expect(original.string("title") == "Old")
-    let publicParams = RoomDetails.editParameters(["room_id": .string("general")], title: "General", description: "Purpose")
-    #expect(publicParams["private"] == nil && publicParams["ext"] == nil)
 }
 
 @Test func privateTopLevelRoomEditsCanClearTheTitle() {
@@ -41,7 +38,7 @@ import ApronCore
     #expect(!RoomDetails.titleIsOptional(thread))
     for title in ["", "  "] {
         #expect(RoomDetails.editParameters(room, title: title, description: "")
-            == ["room_id": .string("dm"), "description": .string(""), "private": .bool(true)])
+            == ["room_id": .string("dm"), "title": .string(""), "description": .string("")])
     }
 }
 
