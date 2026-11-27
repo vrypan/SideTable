@@ -19,6 +19,7 @@ Apron protocol versions 8, 9, and 10 are supported. For other versions, SideTabl
 - Multiple independently connected servers, room discovery/join/leave, private rooms, threads, and member management.
 - User profiles with name, user ID, roles, presence, and avatars. Click a message author, a member, or your account to open a profile.
 - Messages, replies, explicit mentions, reactions, edits, deletion, moves, and server commands, subject to advertised capabilities and policy.
+- Command completion: on servers with `ext:command_list`, typing `/` at the start of a message requests the commands you can use (kept for a day per account) and offers them with their hints and descriptions. Commands that need a reply appear only while replying. `//` sends a message that starts with `/`.
 - Per-room text drafts, selectable text, adjustable message size, local find, and a keyboard conversation switcher.
 - Ordered protocol processing, recent-page startup, on-demand older history, fixed-head reconnect recovery, retention resets, reconnect backoff, and uncertain-delivery handling.
 - Native Markdown paragraphs, headings, lists, quotes, and selectable code blocks with Copy Code. Raw HTML and Markdown images stay inert.

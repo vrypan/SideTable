@@ -1,5 +1,6 @@
 import AppKit
 import Testing
+import ApronCore
 @testable import Sidetable
 
 @Test func completionFindsCaretTokenWithoutChangingOtherText() throws {
@@ -297,4 +298,40 @@ import Testing
     editor.setContext("room-b")
     try? await Task.sleep(for: .milliseconds(20))
     #expect(window.firstResponder === other)
+}
+
+@MainActor @Test func commandCompletionUsesTheServerListAtTheStartOfAMessage() {
+    func query(_ text: String) -> ComposerCompletion.Query? {
+        ComposerCompletion.query(in: text, selection: NSRange(location: (text as NSString).length, length: 0))
+    }
+    #expect(query("/em") == .init(range: NSRange(location: 0, length: 3), marker: "/", text: "em"))
+    #expect(query("/emoji a")?.text == "emoji a")
+    #expect(query("/kick @ad")?.marker == "@")
+    #expect(query("//escaped") == nil && query("/a\nb") == nil && query("say /kick") == nil)
+
+    let result: JSONObject = ["commands": .array([
+        .object(["name": .string("kick"), "description": .string("Remove a user"), "hint": .string("@user [<reason>]"),
+                 "uses": .array([.string("room_id"), .string("body.mentions")]), "requires": .array([.string("room_id"), .string("other")])]),
+        .object(["name": .string("approve"), "uses": .array([.string("reply_to")]), "requires": .array([.string("reply_to")])]),
+        .object(["name": .string("emoji add")]), .object(["name": .string("emoji remove")]),
+        .object(["name": .string("kick")]), .object(["name": .string("two  spaces")]), .object(["name": .string(" lead")]),
+        .object(["name": .number(1)]), .object(["name": .string("help"), "description": .number(2)])
+    ])]
+    let commands = ServerCommand.list(result)
+    #expect(commands.map(\.name) == ["kick", "approve", "emoji add", "emoji remove", "help"])
+    #expect(commands[0].requires == ["room_id"] && commands[4].description == nil)
+    #expect(commands[0].suggestion.label == "/kick @user [<reason>] — Remove a user")
+
+    let server = ServerModel(ServerProfile(address: "wss://chat.example/", accountID: "ada"))
+    server.snapshot.you = ["user_id": .string("ada")]
+    server.commandListing = .init(account: "ada", commands: commands, loaded: Date())
+    #expect(server.commandSuggestions(replying: true).isEmpty)
+    server.snapshot.server = ["capabilities": .array([.string("command"), .string("ext:command_list")])]
+    #expect(server.commandSuggestions(replying: false).map(\.insertion) == ["/kick", "/emoji add", "/emoji remove", "/help"])
+    let candidates = server.commandSuggestions(replying: true)
+    #expect(candidates.map(\.insertion).contains("/approve"))
+    #expect(ComposerCompletion.suggestions(for: query("/Emoji")!, candidates: candidates).map(\.insertion) == ["/emoji add", "/emoji remove"])
+    #expect(ComposerCompletion.suggestions(for: query("/emoji r")!, candidates: candidates).map(\.insertion) == ["/emoji remove"])
+    server.snapshot.you = ["user_id": .string("ben")]
+    #expect(server.commandSuggestions(replying: true).isEmpty)
 }

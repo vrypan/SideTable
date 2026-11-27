@@ -4,6 +4,7 @@
 
 ### Added
 
+- Complete server commands as you type `/` at the start of a message, on servers that list them with `ext:command_list`. Suggestions show each command's hint and description.
 - Hide `||spoiler||` text in Markdown messages until it is clicked, following `ext:markdown`. Reply quotes and thread summaries show `[spoiler]` instead.
 - Turn bare `apron:?` links in messages into links, leaving out trailing punctuation.
 - Show the server's own names for its sign-in methods, such as "Sign in with Acme SSO", from `server.labels`.

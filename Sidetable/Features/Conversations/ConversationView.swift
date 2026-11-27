@@ -379,6 +379,7 @@ struct ConversationView: View {
                 search: ([entry.id, entry.alt, entry.category] + entry.tags).joined(separator: " "))
         }
         return server.composerSuggestions(room: room) + emojis
+            + server.commandSuggestions(replying: model.draft(server, room: room).replyTo != nil)
     }
     private var composerLinkRequest: ComposerLinkPreviewLoader.Request {
         composerState.linkRequest(draft: model.draft(server, room: room),

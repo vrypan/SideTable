@@ -1,10 +1,50 @@
 import Foundation
+import ApronCore
 
 struct ComposerSuggestion: Identifiable, Equatable {
     let insertion: String
     let label: String
     let search: String
     var id: String { insertion }
+}
+
+/// One entry of an `ext:command_list` result: a command that the user can use.
+struct ServerCommand: Equatable, Sendable {
+    let name: String
+    var description: String?
+    var hint: String?
+    var uses: [String] = []
+    var requires: [String] = []
+    var group: String?
+
+    /// Commands in the server's order. Entries with an invalid or repeated name
+    /// are skipped; fields of the wrong type take their defaults.
+    static func list(_ result: JSONObject) -> [ServerCommand] {
+        var seen = Set<String>()
+        return Array(result.objects("commands").compactMap { entry -> ServerCommand? in
+            guard let name = entry.string("name"), valid(name), seen.insert(name).inserted else { return nil }
+            func text(_ key: String) -> String? {
+                entry.string(key).map { $0.components(separatedBy: .newlines).joined(separator: " ").trimmingCharacters(in: .whitespaces) }
+                    .flatMap { $0.isEmpty ? nil : String($0.prefix(200)) }
+            }
+            let uses = entry.strings("uses")
+            return ServerCommand(name: name, description: text("description"), hint: text("hint"),
+                                 uses: uses, requires: entry.strings("requires").filter(uses.contains), group: text("group"))
+        }.prefix(500))
+    }
+
+    /// Words of non-whitespace separated by single spaces.
+    static func valid(_ name: String) -> Bool {
+        !name.isEmpty && name.utf8.count <= 128 && name.split(separator: " ", omittingEmptySubsequences: false).allSatisfy {
+            !$0.isEmpty && !$0.contains(where: { $0.isWhitespace || $0.isNewline })
+        }
+    }
+
+    var suggestion: ComposerSuggestion {
+        ComposerSuggestion(insertion: "/" + name,
+                           label: "/" + name + (hint.map { " " + $0 } ?? "") + (description.map { " — " + $0 } ?? ""),
+                           search: name)
+    }
 }
 
 struct ComposerInsertion: Equatable {
@@ -75,6 +115,13 @@ enum ComposerCompletion {
         let ns = text as NSString
         guard selection.length == 0, selection.location != NSNotFound, selection.location <= ns.length else { return nil }
         let prefix = ns.substring(to: selection.location)
+        // Mentions, rooms and emoji complete inside a command too, such as `/kick @ada`.
+        if let reference = reference(in: prefix, selection: selection) { return reference }
+        // A command is the whole message, so complete only its first line; `//` escapes it.
+        guard prefix.hasPrefix("/"), !prefix.hasPrefix("//"), !prefix.contains(where: \.isNewline) else { return nil }
+        return Query(range: NSRange(location: 0, length: selection.location), marker: "/", text: String(prefix.dropFirst()))
+    }
+    private static func reference(in prefix: String, selection: NSRange) -> Query? {
         // Do not complete code fences or inline code, URLs, or email addresses.
         let fences = prefix.components(separatedBy: "```").count - 1
         let line = prefix.components(separatedBy: .newlines).last ?? ""
@@ -86,6 +133,11 @@ enum ComposerCompletion {
         return Query(range: NSRange(location: match.range(at: 1).location, length: selection.location - match.range(at: 1).location), marker: marker, text: query)
     }
     static func suggestions(for query: Query, candidates: [ComposerSuggestion]) -> [ComposerSuggestion] {
+        if query.marker == "/" {
+            // Names are case-sensitive on the server; matching here only helps find them.
+            let typed = query.text.lowercased()
+            return Array(candidates.filter { $0.insertion.hasPrefix("/") && $0.search.lowercased().hasPrefix(typed) }.prefix(8))
+        }
         if query.marker == ":" {
             let custom = candidates.filter { $0.insertion.hasPrefix(":") && (query.text.isEmpty || $0.search.localizedCaseInsensitiveContains(query.text)) }
             let unicode = EmojiCatalog.matching(query.text).prefix(8).map {

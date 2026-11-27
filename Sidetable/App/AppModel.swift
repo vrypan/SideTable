@@ -188,6 +188,7 @@ final class AppModel {
         var value = value
         value.excludedPreviewURLs.formIntersection(ComposerLinkDiscovery.shared.links(in: value.text).map(\.id))
         drafts[key(server, room)] = value
+        if value.text.hasPrefix("/"), !value.text.hasPrefix("//") { loadCommandList(server) }
         scheduleStateSave()
         if !value.text.isEmpty, Date().timeIntervalSince(server.lastTyping[room] ?? .distantPast) >= 12 {
             server.lastTyping[room] = Date()
@@ -789,6 +790,25 @@ final class AppModel {
         setDraft(SavedDraft(), server: server, room: room); server.files[room] = []
         deliver(message, server: server)
         return true
+    }
+    /// Requests `ext:command_list` when the user starts a command. The result is
+    /// kept for one account for a day; a failure waits a minute before retrying.
+    func loadCommandList(_ server: ServerModel, now: Date = Date()) {
+        guard !preview, server.snapshot.phase == .ready, server.snapshot.supports("command"),
+              server.snapshot.supports("ext:command_list"), let session = server.session,
+              server.commandListingTask == nil else { return }
+        let account = server.account
+        if let listing = server.commandListing, listing.account == account, now.timeIntervalSince(listing.loaded) < 86_400 { return }
+        if let failed = server.commandListingFailedAt, now.timeIntervalSince(failed) < 60 { return }
+        server.commandListingTask = Task { [weak server] in
+            defer { server?.commandListingTask = nil }
+            do {
+                let result = try await session.perform("ext:command_list", params: [:])
+                guard let server, server.session === session, server.account == account else { return }
+                server.commandListing = .init(account: account, commands: ServerCommand.list(result), loaded: Date())
+                server.commandListingFailedAt = nil
+            } catch { server?.commandListingFailedAt = Date() }
+        }
     }
     @discardableResult
     func manageServer(_ command: String, files: [StagedFile] = [], server: ServerModel) -> PendingMessage? {
