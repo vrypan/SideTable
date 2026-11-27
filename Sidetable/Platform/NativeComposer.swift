@@ -7,6 +7,7 @@ struct NativeComposer: NSViewRepresentable {
     let placeholder: String
     let enabled: Bool
     var candidates: [ComposerSuggestion] = []
+    var commands = CommandContext()
     var insertion: ComposerInsertion?
     var referenceNames: [String: String] = [:]
     var markdown = true
@@ -35,7 +36,7 @@ struct NativeComposer: NSViewRepresentable {
         editor.returnSends = returnSends
         editor.focusOnAttach = autofocus
         editor.delegate = context.coordinator
-        editor.candidates = candidates
+        editor.candidates = candidates; editor.commands = commands
         editor.acceptsAttachments = acceptsAttachments; editor.pasteFiles = pasteFiles; editor.pasteError = pasteError
         editor.focused = focused
         editor.send = send; editor.placeholder = placeholder
@@ -51,7 +52,7 @@ struct NativeComposer: NSViewRepresentable {
         editor.configurePresentation(names: referenceNames, markdown: markdown)
         editor.setSource(text)
         editor.returnSends = returnSends
-        editor.candidates = candidates
+        editor.candidates = candidates; editor.commands = commands
         editor.acceptsAttachments = acceptsAttachments; editor.pasteFiles = pasteFiles; editor.pasteError = pasteError
         editor.focused = focused
         editor.isEditable = enabled; editor.send = send; editor.placeholder = placeholder; editor.needsDisplay = true
@@ -209,6 +210,22 @@ final class ComposerTextView: NSTextView {
     var candidates: [ComposerSuggestion] = [] {
         didSet { if candidates != oldValue { refreshCompletions() } }
     }
+    var commands = CommandContext() {
+        didSet { if commands != oldValue { refreshCompletions() } }
+    }
+    /// Shell-like command completion, while the first line is a command.
+    private var commandState: CommandCompletion.State?
+    private var commandDismissed = false
+    private var commandGhost: String?
+    /// The source text before the caret, while there is no selection.
+    private var commandLine: String? {
+        let selection = sourceSelection
+        guard selection.length == 0, selection.location != NSNotFound, selection.location <= (sourceText as NSString).length else { return nil }
+        return (sourceText as NSString).substring(to: selection.location)
+    }
+    private func currentCommandState() -> CommandCompletion.State? {
+        commandLine.flatMap { CommandCompletion.state(line: $0, context: commands, members: candidates) }
+    }
     var lastInsertionID: UUID?
     private var completionPanel: CompletionPanel?
     private var suggestions: [ComposerSuggestion] = []
@@ -290,6 +307,27 @@ final class ComposerTextView: NSTextView {
         if presentationEnabled, event.modifierFlags.contains(.command), event.charactersIgnoringModifiers?.lowercased() == "z" {
             if event.modifierFlags.contains(.shift) { redo(nil) } else { undo(nil) }; return
         }
+        if !hasMarkedText(), event.keyCode == 48, let line = commandLine, let state = currentCommandState() {
+            // Tab completes or descends, Shift-Tab goes up a level, as in a shell.
+            commandDismissed = false
+            if event.modifierFlags.contains(.shift) { replaceCommandLine(CommandCompletion.back(line: line)) }
+            else if commandState == nil { refreshCompletions() }
+            else if let next = CommandCompletion.tab(line: line, state: state, selected: selectedSuggestion) { replaceCommandLine(next) }
+            return
+        }
+        if !hasMarkedText(), let state = commandState {
+            switch event.keyCode {
+            case 53: commandDismissed = true; hideCompletions(); return
+            case 125 where !state.items.isEmpty: selectedSuggestion = (selectedSuggestion + 1) % state.items.count; showCompletions(); return
+            case 126 where !state.items.isEmpty: selectedSuggestion = (selectedSuggestion + state.items.count - 1) % state.items.count; showCompletions(); return
+            case 36, 76 where !state.items.isEmpty && !event.modifierFlags.contains(.shift):
+                // A line that already names the selected command sends, as Return in a shell runs it.
+                let item = state.items.indices.contains(selectedSuggestion) ? state.items[selectedSuggestion] : nil
+                if let item, item.kind == .word, item.command != nil, "/" + item.full == commandLine { break }
+                chooseCommand(selectedSuggestion); return
+            default: break
+            }
+        }
         if !hasMarkedText(), !suggestions.isEmpty {
             switch event.keyCode {
             case 53: hideCompletions(); return
@@ -311,6 +349,7 @@ final class ComposerTextView: NSTextView {
     override func didChangeText() {
         if presentationEnabled { finishPresentationEdit() }
         super.didChangeText()
+        commandDismissed = false
         refreshCompletions()
     }
     override func resignFirstResponder() -> Bool {
@@ -318,10 +357,21 @@ final class ComposerTextView: NSTextView {
         return super.resignFirstResponder()
     }
     private func refreshCompletions() {
-        guard let window, window.firstResponder === self, isEditable, !hasMarkedText(),
-              let query = ComposerCompletion.query(in: sourceText, selection: sourceSelection) else {
-            hideCompletions(); return
+        updateCommandStyling()
+        guard let window, window.firstResponder === self, isEditable, !hasMarkedText() else { hideCompletions(); return }
+        let reference = ComposerCompletion.query(in: sourceText, selection: sourceSelection)
+        // Command words and members come first; other references (rooms, emoji,
+        // mentions in commands that list no members) use the usual completion.
+        if !commandDismissed, let state = currentCommandState(),
+           !(state.arguments && state.items.isEmpty && reference != nil) {
+            if commandState?.items.map(\.id) != state.items.map(\.id) { selectedSuggestion = 0 }
+            completionQuery = nil; suggestions = []
+            commandState = state
+            if state.items.isEmpty && state.command == nil { hideCompletions() } else { showCompletions() }
+            return
         }
+        commandState = nil
+        guard let query = reference else { hideCompletions(); return }
         completionQuery = query
         suggestions = ComposerCompletion.suggestions(for: query, candidates: candidates)
         selectedSuggestion = 0
@@ -329,11 +379,43 @@ final class ComposerTextView: NSTextView {
     }
     func selectionDidChange() {
         guard !rendering else { return }
+        if commandState != nil || currentCommandState() != nil { refreshCompletions(); return }
         if let completionQuery, completionQuery != ComposerCompletion.query(in: sourceText, selection: sourceSelection) { hideCompletions() }
     }
     func hideCompletions() {
         if let panel = completionPanel { panel.parent?.removeChildWindow(panel); panel.orderOut(nil) }
-        completionPanel = nil; suggestions = []; completionQuery = nil
+        completionPanel = nil; suggestions = []; completionQuery = nil; commandState = nil
+    }
+    /// Replaces the text before the caret with a completed command line.
+    private func replaceCommandLine(_ line: String) {
+        let selection = sourceSelection
+        let range = NSRange(location: 0, length: selection.location)
+        let display = textStorage.map { ComposerPresentation.displayRange(range, in: $0) } ?? range
+        window?.makeFirstResponder(self)
+        insertText(line, replacementRange: display)
+    }
+    private func chooseCommand(_ index: Int) {
+        guard let state = commandState, let line = commandLine, state.items.indices.contains(index),
+              let next = CommandCompletion.accept(line: line, item: state.items[index]) else { return }
+        replaceCommandLine(next)
+    }
+    /// Colors the command name and shows its hint after the caret, as a shell does.
+    private func updateCommandStyling() {
+        guard let layoutManager, let storage = textStorage else { return }
+        let whole = NSRange(location: 0, length: storage.length)
+        layoutManager.removeTemporaryAttribute(.foregroundColor, forCharacterRange: whole)
+        let text = sourceText
+        let firstLine = text.split(separator: "\n", maxSplits: 1, omittingEmptySubsequences: false).first.map(String.init) ?? ""
+        let state = CommandCompletion.state(line: firstLine, context: commands, members: [])
+        var ghost: String?
+        if let command = state?.command {
+            let range = NSRange(location: 0, length: ("/" + command.name as NSString).length)
+            layoutManager.addTemporaryAttribute(.foregroundColor, value: NSColor.controlAccentColor,
+                forCharacterRange: ComposerPresentation.displayRange(range, in: storage))
+            let caret = sourceSelection
+            if caret.length == 0, caret.location == (text as NSString).length, firstLine == text { ghost = state?.ghost }
+        }
+        if ghost != commandGhost { commandGhost = ghost; needsDisplay = true }
     }
     private func chooseCompletion(_ index: Int) {
         guard let query = completionQuery, suggestions.indices.contains(index),
@@ -345,7 +427,25 @@ final class ComposerTextView: NSTextView {
         let range = textStorage.map { ComposerPresentation.displayRange(query.range, in: $0) } ?? query.range
         insertText(replacement, replacementRange: range)
     }
+    private func showCommandCompletions(_ state: CommandCompletion.State) {
+        guard let window, let line = commandLine else { return }
+        let panel = completionPanel ?? CompletionPanel(contentRect: .zero, styleMask: [.borderless, .nonactivatingPanel], backing: .buffered, defer: false)
+        let host = NSHostingView(rootView: CommandCompletionView(state: state, selected: selectedSuggestion, context: commands, line: line) { [weak self] in
+            self?.chooseCommand($0)
+        })
+        panel.contentView = host
+        panel.hasShadow = true; panel.isOpaque = false; panel.backgroundColor = .clear
+        panel.hidesOnDeactivate = true
+        let size = host.fittingSize
+        let start = firstRect(forCharacterRange: NSRange(location: 0, length: 0), actualRange: nil)
+        let screen = window.screen?.visibleFrame ?? window.frame
+        panel.setFrame(NSRect(x: min(max(start.minX - 6, screen.minX), screen.maxX - size.width),
+            y: min(start.maxY + 6, screen.maxY - size.height), width: size.width, height: size.height), display: true)
+        if completionPanel == nil { window.addChildWindow(panel, ordered: .above); completionPanel = panel }
+        panel.orderFront(nil)
+    }
     private func showCompletions() {
+        if let commandState { showCommandCompletions(commandState); return }
         guard let window, let query = completionQuery else { return }
         let panel = completionPanel ?? CompletionPanel(contentRect: .zero, styleMask: [.borderless, .nonactivatingPanel], backing: .buffered, defer: false)
         let items = suggestions
@@ -375,10 +475,174 @@ final class ComposerTextView: NSTextView {
         if string.isEmpty {
             (placeholder as NSString).draw(at: NSPoint(x: 7, y: 6), withAttributes: [.font: font ?? NSFont.systemFont(ofSize: 14), .foregroundColor: NSColor.placeholderTextColor])
         }
+        if let commandGhost, let layoutManager, let textContainer, let storage = textStorage, storage.length > 0 {
+            let glyphs = layoutManager.glyphRange(forCharacterRange: NSRange(location: storage.length - 1, length: 1), actualCharacterRange: nil)
+            let last = layoutManager.boundingRect(forGlyphRange: glyphs, in: textContainer)
+            (commandGhost as NSString).draw(at: NSPoint(x: last.maxX + textContainerOrigin.x, y: last.minY + textContainerOrigin.y),
+                withAttributes: [.font: font ?? NSFont.systemFont(ofSize: 14), .foregroundColor: NSColor.placeholderTextColor])
+        }
     }
 }
 
 private final class CompletionPanel: NSPanel {
     override var canBecomeKey: Bool { false }
     override var canBecomeMain: Bool { false }
+}
+
+/// The command completion popover: a breadcrumb of the typed words, the
+/// current level's words or members, the selected command's usage, and keys.
+struct CommandCompletionView: View {
+    let state: CommandCompletion.State
+    let selected: Int
+    let context: CommandContext
+    let line: String
+    let choose: (Int) -> Void
+
+    private let mono = Font.system(size: 13, design: .monospaced)
+    private let rowHeight: CGFloat = 28, headerHeight: CGFloat = 24
+
+    var body: some View {
+        VStack(alignment: .leading, spacing: 0) {
+            crumbs.padding(.horizontal, 12).padding(.vertical, 7)
+            if !state.items.isEmpty {
+                Divider()
+                ScrollViewReader { proxy in
+                    ScrollView {
+                        VStack(alignment: .leading, spacing: 0) {
+                            ForEach(Array(state.items.enumerated()), id: \.element.id) { index, item in
+                                if state.grouped, let group = item.group, index == 0 || state.items[index - 1].group != group {
+                                    Text(group.uppercased()).font(.system(size: 10, weight: .medium)).tracking(0.6)
+                                        .foregroundStyle(.tertiary).frame(height: headerHeight, alignment: .bottomLeading)
+                                        .padding(.leading, 10)
+                                }
+                                row(item, index: index).id(item.id)
+                            }
+                        }.padding(4)
+                    }
+                    .frame(height: min(listHeight, 264))
+                    .onAppear { if state.items.indices.contains(selected) { proxy.scrollTo(state.items[selected].id) } }
+                }
+            }
+            if let usage {
+                Divider()
+                usage.padding(.horizontal, 12).padding(.vertical, 8)
+                    .frame(maxWidth: .infinity, alignment: .leading).background(Color.primary.opacity(0.025))
+            }
+            Divider()
+            keys.padding(.horizontal, 12).padding(.vertical, 6)
+        }
+        .frame(width: 520)
+        .background(Color(nsColor: .windowBackgroundColor))
+        .clipShape(RoundedRectangle(cornerRadius: 10))
+        .overlay(RoundedRectangle(cornerRadius: 10).strokeBorder(Color.primary.opacity(0.1)))
+    }
+
+    private var listHeight: CGFloat {
+        let headers = state.grouped ? Set(state.items.compactMap(\.group)).count : 0
+        return CGFloat(state.items.count) * rowHeight + CGFloat(headers) * headerHeight + 8
+    }
+
+    private var crumbs: some View {
+        HStack(spacing: 6) {
+            Text("/").font(mono.weight(.semibold))
+            ForEach(Array(state.crumbs.enumerated()), id: \.offset) { _, word in
+                Image(systemName: "chevron.right").font(.system(size: 9, weight: .semibold)).foregroundStyle(.tertiary)
+                Text(word).font(mono.weight(.medium))
+            }
+            if state.arguments, !state.items.isEmpty {
+                Image(systemName: "chevron.right").font(.system(size: 9, weight: .semibold)).foregroundStyle(.tertiary)
+                Text("members").font(.system(size: 12)).foregroundStyle(.secondary)
+            }
+            Spacer()
+            Text(count).font(.system(size: 11)).foregroundStyle(.tertiary)
+        }
+    }
+
+    private var count: String {
+        let n = state.items.count
+        if state.arguments { return n == 1 ? "1 person" : "\(n) people" }
+        return n == 1 ? "1 command" : "\(n) commands"
+    }
+
+    @ViewBuilder private func row(_ item: CommandCompletion.Item, index: Int) -> some View {
+        Button { choose(index) } label: {
+            HStack(spacing: 12) {
+                switch item.kind {
+                case .member:
+                    let initials = item.detail.split(separator: " ").prefix(2).compactMap(\.first).map(String.init).joined()
+                    Text(initials.isEmpty ? "@" : initials).font(.system(size: 9, weight: .semibold))
+                        .frame(width: 20, height: 20).background(Color.secondary.opacity(0.2), in: RoundedRectangle(cornerRadius: 5))
+                    Text(item.label).font(mono)
+                    Text(item.detail).font(.system(size: 12.5)).foregroundStyle(.secondary).lineLimit(1)
+                    Spacer(minLength: 0)
+                case .word:
+                    (Text(String(item.label.prefix(item.typed))).foregroundColor(.accentColor)
+                        + Text(String(item.label.dropFirst(item.typed)))
+                        + Text(item.more > 0 ? "  › \(item.more) more" : "").font(.system(size: 11)).foregroundColor(.secondary))
+                        .font(mono).lineLimit(1).frame(minWidth: 140, alignment: .leading)
+                        .opacity(item.blocked ? 0.45 : 1)
+                    Text(item.detail).font(.system(size: 12.5)).foregroundStyle(.secondary)
+                        .lineLimit(1).truncationMode(.tail).opacity(item.blocked ? 0.45 : 1)
+                    Spacer(minLength: 0)
+                    if let group = item.group { tag(group) }
+                }
+            }
+            .padding(.horizontal, 8).frame(height: rowHeight)
+            .background(index == selected ? Color.accentColor.opacity(0.22) : .clear, in: RoundedRectangle(cornerRadius: 6))
+            .contentShape(Rectangle())
+        }.buttonStyle(.plain)
+            .help(item.command?.description ?? item.detail)
+    }
+
+    private func tag(_ group: String) -> some View {
+        let color: Color = switch group {
+        case "guest", "member": .green
+        case "room": .teal
+        case "role": .yellow
+        case "admin": .red
+        default: .gray
+        }
+        return Text(group).font(.system(size: 10.5)).foregroundStyle(color.opacity(0.9))
+            .padding(.horizontal, 6).padding(.vertical, 1)
+            .overlay(Capsule().strokeBorder(color.opacity(0.7)))
+    }
+
+    /// The selected word's command, the words below it, or the line's command.
+    private var usage: AnyView? {
+        let item = state.items.indices.contains(selected) ? state.items[selected] : nil
+        if let item, item.kind == .word, item.command == nil {
+            let words = context.commands.filter { $0.name.hasPrefix(item.full + " ") }.map { String($0.name.dropFirst(item.full.count + 1)) }
+            return AnyView((Text("/" + item.full).font(mono) + Text("  " + words.joined(separator: " | ")).font(mono).foregroundColor(.secondary)))
+        }
+        guard let command = item?.kind == .word ? item?.command : state.command else { return nil }
+        let needs = CommandCompletion.needs(command, context: context, line: line)
+        return AnyView(VStack(alignment: .leading, spacing: 5) {
+            (Text("/" + command.name).font(mono) + Text(command.hint.map { " " + $0 } ?? "").font(mono).foregroundColor(.secondary))
+            if !needs.isEmpty {
+                HStack(spacing: 6) {
+                    ForEach(needs, id: \.label) { need in
+                        Text("needs " + need.label).font(.system(size: 11))
+                            .foregroundStyle(need.met ? Color.secondary : Color.orange)
+                            .padding(.horizontal, 7).padding(.vertical, 1)
+                            .background((need.met ? Color.secondary : Color.orange).opacity(0.13), in: RoundedRectangle(cornerRadius: 5))
+                    }
+                }
+            }
+        })
+    }
+
+    private var keys: some View {
+        HStack(spacing: 14) {
+            key("↑↓", "select"); key("⇥", "complete"); key("⇧⇥", "back"); key("↩", "insert"); key("esc", "close")
+            Spacer()
+        }.font(.system(size: 11)).foregroundStyle(.tertiary)
+    }
+
+    private func key(_ symbol: String, _ label: String) -> some View {
+        HStack(spacing: 4) {
+            Text(symbol).font(.system(size: 10.5)).foregroundStyle(.secondary)
+                .padding(.horizontal, 4).background(Color.primary.opacity(0.06), in: RoundedRectangle(cornerRadius: 4))
+            Text(label)
+        }
+    }
 }

@@ -109,12 +109,11 @@ final class ServerModel: Identifiable {
     @ObservationIgnored var commandListingTask: Task<Void, Never>?
     @ObservationIgnored var commandListingFailedAt: Date?
 
-    /// Command completions for this account, while the server lists its commands.
-    /// Commands that require `reply_to` appear only while replying.
-    func commandSuggestions(replying: Bool) -> [ComposerSuggestion] {
+    /// The listed commands for this account, while the server advertises them.
+    var commands: [ServerCommand] {
         guard snapshot.supports("command"), snapshot.supports("ext:command_list"),
               let listing = commandListing, listing.account == account else { return [] }
-        return listing.commands.filter { replying || !$0.requires.contains("reply_to") }.map(\.suggestion)
+        return listing.commands
     }
 
     /// Member and room completions for a conversation's composer.

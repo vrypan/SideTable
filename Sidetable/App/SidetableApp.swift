@@ -179,6 +179,14 @@ final class AppDelegate: NSObject, NSApplicationDelegate, UNUserNotificationCent
             } else if ProcessInfo.processInfo.arguments.contains("--preview-server-details"), let server = previewModel.current {
                 server.snapshot.server["description"] = .string("A **shared space** for thoughtful conversations.\n\nWelcome to the team.")
                 root = AnyView(ServerDetailsView(model: previewModel, server: server))
+            } else if let index = ProcessInfo.processInfo.arguments.firstIndex(of: "--preview-command-line"),
+                      ProcessInfo.processInfo.arguments.count > index + 1, let server = previewModel.current {
+                let line = ProcessInfo.processInfo.arguments[index + 1]
+                let context = CommandContext(commands: PreviewData.commands)
+                let state = CommandCompletion.state(line: line, context: context, members: server.composerSuggestions(room: "general"))
+                root = AnyView(VStack {
+                    if let state { CommandCompletionView(state: state, selected: 0, context: context, line: line) { _ in } }
+                }.padding(40))
             } else if ProcessInfo.processInfo.arguments.contains("--preview-emoji-picker"), let server = previewModel.current {
                 root = AnyView(EmojiPicker(store: server.emojis, favoriteScope: "preview") { _, _ in })
             } else if ProcessInfo.processInfo.arguments.contains("--preview-mute-timers") {

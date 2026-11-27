@@ -300,38 +300,85 @@ import ApronCore
     #expect(window.firstResponder === other)
 }
 
-@MainActor @Test func commandCompletionUsesTheServerListAtTheStartOfAMessage() {
-    func query(_ text: String) -> ComposerCompletion.Query? {
-        ComposerCompletion.query(in: text, selection: NSRange(location: (text as NSString).length, length: 0))
-    }
-    #expect(query("/em") == .init(range: NSRange(location: 0, length: 3), marker: "/", text: "em"))
-    #expect(query("/emoji a")?.text == "emoji a")
-    #expect(query("/kick @ad")?.marker == "@")
-    #expect(query("//escaped") == nil && query("/a\nb") == nil && query("say /kick") == nil)
-
+@MainActor @Test func commandListsParseAndStayWithTheirAccount() {
     let result: JSONObject = ["commands": .array([
         .object(["name": .string("kick"), "description": .string("Remove a user"), "hint": .string("@user [<reason>]"),
                  "uses": .array([.string("room_id"), .string("body.mentions")]), "requires": .array([.string("room_id"), .string("other")])]),
-        .object(["name": .string("approve"), "uses": .array([.string("reply_to")]), "requires": .array([.string("reply_to")])]),
-        .object(["name": .string("emoji add")]), .object(["name": .string("emoji remove")]),
         .object(["name": .string("kick")]), .object(["name": .string("two  spaces")]), .object(["name": .string(" lead")]),
         .object(["name": .number(1)]), .object(["name": .string("help"), "description": .number(2)])
     ])]
     let commands = ServerCommand.list(result)
-    #expect(commands.map(\.name) == ["kick", "approve", "emoji add", "emoji remove", "help"])
-    #expect(commands[0].requires == ["room_id"] && commands[4].description == nil)
-    #expect(commands[0].suggestion.label == "/kick @user [<reason>] — Remove a user")
-
+    #expect(commands.map(\.name) == ["kick", "help"])
+    #expect(commands[0].requires == ["room_id"] && commands[1].description == nil)
     let server = ServerModel(ServerProfile(address: "wss://chat.example/", accountID: "ada"))
     server.snapshot.you = ["user_id": .string("ada")]
     server.commandListing = .init(account: "ada", commands: commands, loaded: Date())
-    #expect(server.commandSuggestions(replying: true).isEmpty)
+    #expect(server.commands.isEmpty)
     server.snapshot.server = ["capabilities": .array([.string("command"), .string("ext:command_list")])]
-    #expect(server.commandSuggestions(replying: false).map(\.insertion) == ["/kick", "/emoji add", "/emoji remove", "/help"])
-    let candidates = server.commandSuggestions(replying: true)
-    #expect(candidates.map(\.insertion).contains("/approve"))
-    #expect(ComposerCompletion.suggestions(for: query("/Emoji")!, candidates: candidates).map(\.insertion) == ["/emoji add", "/emoji remove"])
-    #expect(ComposerCompletion.suggestions(for: query("/emoji r")!, candidates: candidates).map(\.insertion) == ["/emoji remove"])
+    #expect(server.commands == commands)
     server.snapshot.you = ["user_id": .string("ben")]
-    #expect(server.commandSuggestions(replying: true).isEmpty)
+    #expect(server.commands.isEmpty)
+    // A command line no longer goes through the flat reference completion.
+    #expect(ComposerCompletion.query(in: "/kick", selection: NSRange(location: 5, length: 0)) == nil)
+}
+
+@Test func commandCompletionWorksLikeAShell() throws {
+    let commands = ServerCommand.list(["commands": .array([
+        .object(["name": .string("approve"), "group": .string("member"), "description": .string("Approve the request"),
+                 "uses": .array([.string("reply_to")]), "requires": .array([.string("reply_to")])]),
+        .object(["name": .string("emoji add"), "group": .string("role"), "description": .string("Add an emoji"), "hint": .string(":<name>:")]),
+        .object(["name": .string("emoji remove"), "group": .string("role"), "description": .string("Remove an emoji")]),
+        .object(["name": .string("help"), "group": .string("all"), "description": .string("List commands")]),
+        .object(["name": .string("kick"), "group": .string("admin"), "hint": .string("@user [<reason>]"),
+                 "uses": .array([.string("room_id"), .string("body.mentions")]), "requires": .array([.string("room_id"), .string("body.mentions")])]),
+        .object(["name": .string("server"), "group": .string("admin"), "description": .string("Show the server")]),
+        .object(["name": .string("server title"), "group": .string("admin"), "hint": .string("[<text>]")])
+    ])])
+    let context = CommandContext(commands: commands)
+    let members = [ComposerSuggestion(insertion: "@ada", label: "Ada Lovelace · @ada", search: "Ada Lovelace ada"),
+                   ComposerSuggestion(insertion: "@ben", label: "Ben Carter · @ben", search: "Ben Carter ben"),
+                   ComposerSuggestion(insertion: "#general", label: "#General", search: "General general")]
+    func state(_ line: String, _ context: CommandContext = context) throws -> CommandCompletion.State {
+        try #require(CommandCompletion.state(line: line, context: context, members: members))
+    }
+    #expect(CommandCompletion.state(line: "//x", context: context, members: members) == nil)
+    #expect(CommandCompletion.state(line: "/a\nb", context: context, members: members) == nil)
+    #expect(CommandCompletion.state(line: "/", context: CommandContext(), members: members) == nil)
+
+    // The first level: one entry per first word, grouped all, member, role, admin.
+    let top = try state("/")
+    #expect(top.items.map(\.label) == ["help", "approve", "emoji", "kick", "server"])
+    #expect(top.grouped && top.crumbs.isEmpty)
+    let emoji = try #require(top.items.first { $0.label == "emoji" })
+    #expect(emoji.more == 2 && emoji.command == nil && emoji.detail == "add, remove")
+    #expect(top.items.first { $0.label == "approve" }?.blocked == true)
+    #expect(try state("/", CommandContext(commands: commands, replying: true)).items.first { $0.label == "approve" }?.blocked == false)
+    #expect(top.items.first { $0.label == "server" }?.more == 1)
+
+    // Tab completes the shared prefix, then descends.
+    #expect(CommandCompletion.tab(line: "/e", state: try state("/e"), selected: 0) == "/emoji ")
+    let level = try state("/emoji ")
+    #expect(level.crumbs == ["emoji"] && !level.grouped && level.items.map(\.label) == ["add", "remove"])
+    #expect(CommandCompletion.tab(line: "/emoji ", state: level, selected: 1) == "/emoji remove ")
+    #expect(try state("/emoji r").items.map(\.label) == ["remove"] && (try state("/emoji r")).items[0].typed == 1)
+    #expect(CommandCompletion.back(line: "/emoji remove ") == "/emoji ")
+    #expect(CommandCompletion.back(line: "/emoji ") == "/")
+    // `server` is a command and has words below it.
+    #expect(try state("/server ").items.map(\.label) == ["title"])
+
+    // A whole command shows its hint after the caret, and its members.
+    #expect(try state("/emoji add").ghost == " :<name>:")
+    #expect(try state("/emoji add ").ghost == ":<name>:")
+    #expect(try state("/emoji add :x:").ghost == nil)
+    let kick = try state("/kick ")
+    #expect(kick.arguments && kick.crumbs == ["kick"] && kick.items.map(\.label) == ["@ada", "@ben"])
+    #expect(try state("/kick @b").items.map(\.label) == ["@ben"])
+    #expect(try state("/kick ca").items.map(\.label) == ["@ben"])
+    #expect(CommandCompletion.accept(line: "/kick @b", item: (try state("/kick @b")).items[0]) == "/kick @ben ")
+    #expect(try state("/kick @ben ").items.isEmpty)
+    #expect(try state("/kick @ben @ad").items.map(\.label) == ["@ada"])
+    let help = try state("/help ")
+    #expect(help.arguments && help.items.isEmpty && help.command?.name == "help")
+    #expect(CommandCompletion.needs(commands[4], context: context, line: "/kick ").map(\.met) == [false])
+    #expect(CommandCompletion.needs(commands[4], context: context, line: "/kick @ada").map(\.met) == [true])
 }

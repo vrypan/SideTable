@@ -2,6 +2,25 @@ import ApronCore
 import AppKit
 
 @MainActor enum PreviewData {
+    /// The `ext:command_list` example from the extension's documentation.
+    static let commands = ServerCommand.list(["commands": .array([
+        ("approve", "member", "Approve the agent's request that you reply to", nil, ["room_id", "reply_to"], ["reply_to"]),
+        ("avatar", "member", "Set your avatar from one attached image", nil, ["body.embeds"], ["body.embeds"]),
+        ("embed-terminal", "all", "Get a link to stream a terminal into this room, such as a build", "[<title>]", ["room_id", "reply_to"], ["room_id"]),
+        ("emoji add", "role", "Add a custom emoji, or replace its image, from one attached image", ":<name>:", ["body.embeds"], ["body.embeds"]),
+        ("emoji remove", "role", "Remove a custom emoji", ":<name>:", [], []),
+        ("help", "all", "List the commands that you can use", nil, [], []),
+        ("kick", "admin", "Remove a user from this room", "@user [<reason>]", ["room_id", "body.mentions"], ["room_id", "body.mentions"]),
+        ("server", "admin", "Show this server's title, description, and avatar", nil, [], []),
+        ("server avatar", "admin", "Set this server's avatar from one attached image, or clear it without one", nil, ["body.embeds"], []),
+        ("server title", "admin", "Set this server's title, or clear it", "[<text>]", [], [])
+    ].map { entry -> JSONValue in
+        var object: JSONObject = ["name": .string(entry.0), "group": .string(entry.1), "description": .string(entry.2),
+                                  "uses": .array(entry.4.map(JSONValue.string)), "requires": .array(entry.5.map(JSONValue.string))]
+        if let hint = entry.3 { object["hint"] = .string(hint) }
+        return .object(object)
+    })])
+
     static func populate(_ model: AppModel) {
         let server = ServerModel(ServerProfile(address: "wss://studio.example/"))
         server.snapshot.phase = .ready

@@ -40,10 +40,159 @@ struct ServerCommand: Equatable, Sendable {
         }
     }
 
-    var suggestion: ComposerSuggestion {
-        ComposerSuggestion(insertion: "/" + name,
-                           label: "/" + name + (hint.map { " " + $0 } ?? "") + (description.map { " — " + $0 } ?? ""),
-                           search: name)
+}
+
+/// What the composer knows for command completion: the server's commands
+/// for this account, and the draft's reply and attachments.
+struct CommandContext: Equatable {
+    var commands: [ServerCommand] = []
+    var replying = false
+    var attachments = false
+}
+
+/// Shell-like completion of a message's first line when it starts with `/`.
+/// Each level lists the next word of the command names under the typed words,
+/// such as `add` and `remove` under `/emoji`. After a whole command, members
+/// are offered when the command uses `body.mentions`. Hints are shown as
+/// written and never parsed (`ext:command_list`).
+enum CommandCompletion {
+    struct Item: Equatable, Identifiable {
+        enum Kind: Equatable { case word, member }
+        let kind: Kind
+        /// The word, or `@id` for a member.
+        let label: String
+        /// The command name up to this word, or the member's `@id`.
+        let full: String
+        /// The command's description, the words below it, or the member's name.
+        let detail: String
+        /// Characters of `label` already typed.
+        let typed: Int
+        /// Commands below this word.
+        var more = 0
+        var group: String?
+        var command: ServerCommand?
+        /// A requirement that the draft cannot meet now, such as a reply.
+        var blocked = false
+        var id: String { (kind == .word ? "w:" : "m:") + full }
+    }
+
+    struct State: Equatable {
+        /// Typed words above this level.
+        let crumbs: [String]
+        let items: [Item]
+        /// Members of a whole command, rather than command words.
+        let arguments: Bool
+        /// The whole command that the line names, if any.
+        let command: ServerCommand?
+        /// Hint shown after the caret while no argument is typed.
+        let ghost: String?
+        /// Groups head the first level only.
+        var grouped: Bool { crumbs.isEmpty && !arguments }
+    }
+
+    static let groupOrder = ["all", "guest", "member", "room", "role", "admin"]
+
+    /// The completion for `line`, the text before the caret, or nil when the
+    /// line is not a command: not `/`, `//`, or more than one line.
+    static func state(line: String, context: CommandContext, members: [ComposerSuggestion]) -> State? {
+        guard line.hasPrefix("/"), !line.hasPrefix("//"), !line.contains(where: \.isNewline), !context.commands.isEmpty else { return nil }
+        let body = String(line.dropFirst())
+        let commands = context.commands
+        let command = commands.filter { body == $0.name || body.hasPrefix($0.name + " ") }.max { $0.name.count < $1.name.count }
+        let rest = command.map { String(body.dropFirst($0.name.count)) } ?? ""
+        let ghost = command.flatMap { command in
+            command.hint.flatMap { rest.trimmingCharacters(in: .whitespaces).isEmpty ? (rest.hasSuffix(" ") ? "" : " ") + $0 : nil }
+        }
+        if let command, rest.hasPrefix(" "), !commands.contains(where: { $0.name != command.name && $0.name.hasPrefix(body) }) {
+            guard command.uses.contains("body.mentions") else {
+                return State(crumbs: command.name.split(separator: " ").map(String.init), items: [], arguments: true, command: command, ghost: ghost)
+            }
+            let token = String(rest.split(separator: " ", omittingEmptySubsequences: false).last ?? "")
+            // Offer members until one is mentioned, then only for a word that starts with @.
+            guard token.hasPrefix("@") || !rest.dropLast(token.count).contains("@") else {
+                return State(crumbs: command.name.split(separator: " ").map(String.init), items: [], arguments: true, command: command, ghost: ghost)
+            }
+            let query = token.hasPrefix("@") ? String(token.dropFirst()) : token
+            let people = members.filter { $0.insertion.hasPrefix("@") }.compactMap { member -> Item? in
+                let id = String(member.insertion.dropFirst())
+                let name = member.label.components(separatedBy: " · @").first ?? id
+                guard query.isEmpty || id.localizedCaseInsensitiveContains(query) || name.localizedCaseInsensitiveContains(query) else { return nil }
+                return Item(kind: .member, label: member.insertion, full: member.insertion, detail: name, typed: 0)
+            }
+            return State(crumbs: command.name.split(separator: " ").map(String.init), items: Array(people.prefix(50)),
+                         arguments: true, command: command, ghost: ghost)
+        }
+        var words = body.split(separator: " ", omittingEmptySubsequences: false).map(String.init)
+        let partial = words.removeLast()
+        let base = words.joined(separator: " ")
+        var items: [Item] = []
+        for candidate in commands {
+            guard base.isEmpty || candidate.name == base || candidate.name.hasPrefix(base + " ") else { continue }
+            let tail = base.isEmpty ? candidate.name : String(candidate.name.dropFirst(base.count + 1))
+            guard let word = tail.split(separator: " ").first.map(String.init),
+                  word.lowercased().hasPrefix(partial.lowercased()) else { continue }
+            let full = base.isEmpty ? word : base + " " + word
+            if let index = items.firstIndex(where: { $0.full == full }) {
+                if candidate.name != full { items[index].more += 1 }
+                continue
+            }
+            let exact = commands.first { $0.name == full }
+            let children = commands.filter { $0.name.hasPrefix(full + " ") }.map { String($0.name.dropFirst(full.count + 1)) }
+            var item = Item(kind: .word, label: word, full: full,
+                            detail: exact?.description ?? children.joined(separator: ", "), typed: partial.count,
+                            more: candidate.name == full ? 0 : 1, group: exact?.group ?? candidate.group, command: exact)
+            item.blocked = exact.map { blocked($0, context: context) } ?? false
+            items.append(item)
+        }
+        let rank = { (item: Item) in groupOrder.firstIndex(of: item.group ?? "") ?? groupOrder.count }
+        items = items.enumerated().sorted { (rank($0.element), $0.offset) < (rank($1.element), $1.offset) }.map(\.element)
+        return State(crumbs: words, items: items, arguments: false, command: command, ghost: ghost)
+    }
+
+    static func blocked(_ command: ServerCommand, context: CommandContext) -> Bool {
+        (command.requires.contains("reply_to") && !context.replying) || (command.requires.contains("body.embeds") && !context.attachments)
+    }
+
+    /// Unmet requirements to show as chips, other than the room.
+    static func needs(_ command: ServerCommand, context: CommandContext, line: String) -> [(label: String, met: Bool)] {
+        command.requires.compactMap { field in
+            switch field {
+            case "reply_to": ("a reply", context.replying)
+            case "body.embeds": ("an attachment", context.attachments)
+            case "body.mentions": ("a mention", line.contains("@"))
+            default: nil
+            }
+        }
+    }
+
+    /// Tab: complete the prefix that every listed word shares, or else take
+    /// the selected item and descend a level.
+    static func tab(line: String, state: State, selected: Int) -> String? {
+        let words = state.items.filter { $0.kind == .word }.map(\.label)
+        if words.count > 1 {
+            let partial = String(line.dropFirst()).split(separator: " ", omittingEmptySubsequences: false).last.map(String.init) ?? ""
+            let common = words.dropFirst().reduce(words[0]) { prefix, word in String(prefix.commonPrefix(with: word)) }
+            if common.count > partial.count { return String(line.dropLast(partial.count)) + common }
+        }
+        return accept(line: line, item: state.items.indices.contains(selected) ? state.items[selected] : nil)
+    }
+
+    /// Return or a click: put the item on the line, followed by a space.
+    static func accept(line: String, item: Item?) -> String? {
+        guard let item else { return nil }
+        switch item.kind {
+        case .word: return "/" + item.full + " "
+        case .member:
+            let token = line.split(separator: " ", omittingEmptySubsequences: false).last ?? ""
+            return String(line.dropLast(token.count)) + item.full + " "
+        }
+    }
+
+    /// Shift-Tab: drop the last word, up one level.
+    static func back(line: String) -> String {
+        var words = String(line.dropFirst()).trimmingCharacters(in: .whitespaces).split(separator: " ").map(String.init)
+        if !words.isEmpty { words.removeLast() }
+        return "/" + words.joined(separator: " ") + (words.isEmpty ? "" : " ")
     }
 }
 
@@ -115,11 +264,7 @@ enum ComposerCompletion {
         let ns = text as NSString
         guard selection.length == 0, selection.location != NSNotFound, selection.location <= ns.length else { return nil }
         let prefix = ns.substring(to: selection.location)
-        // Mentions, rooms and emoji complete inside a command too, such as `/kick @ada`.
-        if let reference = reference(in: prefix, selection: selection) { return reference }
-        // A command is the whole message, so complete only its first line; `//` escapes it.
-        guard prefix.hasPrefix("/"), !prefix.hasPrefix("//"), !prefix.contains(where: \.isNewline) else { return nil }
-        return Query(range: NSRange(location: 0, length: selection.location), marker: "/", text: String(prefix.dropFirst()))
+        return reference(in: prefix, selection: selection)
     }
     private static func reference(in prefix: String, selection: NSRange) -> Query? {
         // Do not complete code fences or inline code, URLs, or email addresses.
@@ -133,11 +278,6 @@ enum ComposerCompletion {
         return Query(range: NSRange(location: match.range(at: 1).location, length: selection.location - match.range(at: 1).location), marker: marker, text: query)
     }
     static func suggestions(for query: Query, candidates: [ComposerSuggestion]) -> [ComposerSuggestion] {
-        if query.marker == "/" {
-            // Names are case-sensitive on the server; matching here only helps find them.
-            let typed = query.text.lowercased()
-            return Array(candidates.filter { $0.insertion.hasPrefix("/") && $0.search.lowercased().hasPrefix(typed) }.prefix(8))
-        }
         if query.marker == ":" {
             let custom = candidates.filter { $0.insertion.hasPrefix(":") && (query.text.isEmpty || $0.search.localizedCaseInsensitiveContains(query.text)) }
             let unicode = EmojiCatalog.matching(query.text).prefix(8).map {

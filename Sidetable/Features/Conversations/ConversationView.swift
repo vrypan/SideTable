@@ -379,7 +379,6 @@ struct ConversationView: View {
                 search: ([entry.id, entry.alt, entry.category] + entry.tags).joined(separator: " "))
         }
         return server.composerSuggestions(room: room) + emojis
-            + server.commandSuggestions(replying: model.draft(server, room: room).replyTo != nil)
     }
     private var composerLinkRequest: ComposerLinkPreviewLoader.Request {
         composerState.linkRequest(draft: model.draft(server, room: room),
@@ -416,7 +415,10 @@ struct ConversationView: View {
             NativeComposer(text: Binding(get: { model.draft(server, room: room).text }, set: { value in
                 var draft = model.draft(server, room: room); draft.text = value; model.setDraft(draft, server: server, room: room)
             }), placeholder: server.snapshot.readOnly ? (server.snapshot.supports("command") ? "Enter a /command…" : "This account cannot post in this room") : "Message \(server.title(room))…", enabled: server.snapshot.phase == .ready && (!server.snapshot.readOnly || server.snapshot.supports("command")) && (!model.preview || ProcessInfo.processInfo.arguments.contains("--preview-composer")),
-                candidates: composerSuggestions, insertion: composerState.insertion, referenceNames: server.composerReferenceNames, contextID: server.id.uuidString + "/" + server.account + "/" + room, autofocus: composerState.restoreFocus, focusRequest: composerState.focusRequest,
+                candidates: composerSuggestions,
+                commands: CommandContext(commands: server.commands, replying: model.draft(server, room: room).replyTo != nil,
+                                         attachments: !(server.files[room] ?? []).isEmpty),
+                insertion: composerState.insertion, referenceNames: server.composerReferenceNames, contextID: server.id.uuidString + "/" + server.account + "/" + room, autofocus: composerState.restoreFocus, focusRequest: composerState.focusRequest,
                 acceptsAttachments: server.snapshot.supports("embed:upload"),
                 pasteFiles: { stageFiles($0) },
                 pasteError: { server.error = $0 },
