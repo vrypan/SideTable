@@ -8,6 +8,8 @@ struct NativeComposer: NSViewRepresentable {
     let enabled: Bool
     var candidates: [ComposerSuggestion] = []
     var commands = CommandContext()
+    /// Opens the file chooser, where the conversation accepts attachments.
+    var attach: (() -> Void)? = nil
     var insertion: ComposerInsertion?
     var referenceNames: [String: String] = [:]
     var markdown = true
@@ -36,7 +38,7 @@ struct NativeComposer: NSViewRepresentable {
         editor.returnSends = returnSends
         editor.focusOnAttach = autofocus
         editor.delegate = context.coordinator
-        editor.candidates = candidates; editor.commands = commands
+        editor.candidates = candidates; editor.commands = commands; editor.attach = attach
         editor.acceptsAttachments = acceptsAttachments; editor.pasteFiles = pasteFiles; editor.pasteError = pasteError
         editor.focused = focused
         editor.send = send; editor.placeholder = placeholder
@@ -52,7 +54,7 @@ struct NativeComposer: NSViewRepresentable {
         editor.configurePresentation(names: referenceNames, markdown: markdown)
         editor.setSource(text)
         editor.returnSends = returnSends
-        editor.candidates = candidates; editor.commands = commands
+        editor.candidates = candidates; editor.commands = commands; editor.attach = attach
         editor.acceptsAttachments = acceptsAttachments; editor.pasteFiles = pasteFiles; editor.pasteError = pasteError
         editor.focused = focused
         editor.isEditable = enabled; editor.send = send; editor.placeholder = placeholder; editor.needsDisplay = true
@@ -213,6 +215,7 @@ final class ComposerTextView: NSTextView {
     var commands = CommandContext() {
         didSet { if commands != oldValue { refreshCompletions() } }
     }
+    var attach: (() -> Void)?
     /// Shell-like command completion, while the first line is a command.
     private var commandState: CommandCompletion.State?
     private var commandDismissed = false
@@ -312,6 +315,7 @@ final class ComposerTextView: NSTextView {
             commandDismissed = false
             if event.modifierFlags.contains(.shift) { replaceCommandLine(CommandCompletion.back(line: line)) }
             else if commandState == nil { refreshCompletions() }
+            else if let attach, CommandCompletion.needsAttachment(state, context: commands) { attach() }
             else if let next = CommandCompletion.tab(line: line, state: state, selected: selectedSuggestion) { replaceCommandLine(next) }
             return
         }
@@ -435,7 +439,8 @@ final class ComposerTextView: NSTextView {
         // Use the room above the composer, so every command fits when it can.
         let room = screen.maxY - (start.maxY + 6) - CommandCompletionView.chromeHeight
         let host = NSHostingView(rootView: CommandCompletionView(state: state, selected: selectedSuggestion, context: commands, line: line,
-                                                                 maxListHeight: max(CommandCompletionView.minimumListHeight, room)) { [weak self] in
+                                                                 maxListHeight: max(CommandCompletionView.minimumListHeight, room),
+                                                                 attach: attach) { [weak self] in
             self?.chooseCommand($0)
         })
         panel.contentView = host
@@ -500,6 +505,7 @@ struct CommandCompletionView: View {
     let context: CommandContext
     let line: String
     var maxListHeight: CGFloat = 480
+    var attach: (() -> Void)? = nil
     let choose: (Int) -> Void
 
     /// Breadcrumb, usage strip, key legend and dividers, around the list.
@@ -566,7 +572,7 @@ struct CommandCompletionView: View {
                 Text("members").font(.system(size: 12)).foregroundStyle(.secondary)
             }
             Spacer()
-            Text(count).font(.system(size: 11)).foregroundStyle(.tertiary)
+            if !state.items.isEmpty { Text(count).font(.system(size: 11)).foregroundStyle(.tertiary) }
         }
     }
 
@@ -631,13 +637,26 @@ struct CommandCompletionView: View {
         let needs = CommandCompletion.needs(command, context: context, line: line)
         return AnyView(VStack(alignment: .leading, spacing: 5) {
             (Text("/" + command.name).font(mono) + Text(command.hint.map { " " + $0 } ?? "").font(mono).foregroundColor(.secondary))
+            if state.items.isEmpty, let description = command.description {
+                Text(description).font(.system(size: 12)).foregroundStyle(.secondary).lineLimit(2)
+            }
             if !needs.isEmpty {
                 HStack(spacing: 6) {
-                    ForEach(needs, id: \.label) { need in
-                        Text("needs " + need.label).font(.system(size: 11))
-                            .foregroundStyle(need.met ? Color.secondary : Color.orange)
-                            .padding(.horizontal, 7).padding(.vertical, 1)
-                            .background((need.met ? Color.secondary : Color.orange).opacity(0.13), in: RoundedRectangle(cornerRadius: 5))
+                    ForEach(needs, id: \.field) { need in
+                        if need.field == "body.embeds", !need.met, let attach {
+                            // The one requirement the composer can meet from here.
+                            Button(action: attach) {
+                                Label("Attach a file…", systemImage: "paperclip").font(.system(size: 11, weight: .medium))
+                                    .foregroundStyle(Color.orange)
+                                    .padding(.horizontal, 7).padding(.vertical, 2)
+                                    .background(Color.orange.opacity(0.16), in: RoundedRectangle(cornerRadius: 5))
+                            }.buttonStyle(.plain).help("Choose the file this command uses (Tab)")
+                        } else {
+                            Text((need.met ? "✓ " : "needs ") + need.label).font(.system(size: 11))
+                                .foregroundStyle(need.met ? Color.secondary : Color.orange)
+                                .padding(.horizontal, 7).padding(.vertical, 1)
+                                .background((need.met ? Color.secondary : Color.orange).opacity(0.13), in: RoundedRectangle(cornerRadius: 5))
+                        }
                     }
                 }
             }
@@ -646,7 +665,9 @@ struct CommandCompletionView: View {
 
     private var keys: some View {
         HStack(spacing: 14) {
-            key("↑↓", "select"); key("⇥", "complete"); key("⇧⇥", "back"); key("↩", "insert"); key("esc", "close")
+            key("↑↓", "select")
+            key("⇥", attach != nil && CommandCompletion.needsAttachment(state, context: context) ? "attach" : "complete")
+            key("⇧⇥", "back"); key("↩", state.items.isEmpty ? "send" : "insert"); key("esc", "close")
             Spacer()
         }.font(.system(size: 11)).foregroundStyle(.tertiary)
     }

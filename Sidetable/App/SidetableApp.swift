@@ -185,7 +185,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, UNUserNotificationCent
                 let context = CommandContext(commands: PreviewData.commands)
                 let state = CommandCompletion.state(line: line, context: context, members: server.composerSuggestions(room: "general"))
                 root = AnyView(VStack {
-                    if let state { CommandCompletionView(state: state, selected: max(0, state.items.count - 1), context: context, line: line, maxListHeight: 560) { _ in } }
+                    if let state { CommandCompletionView(state: state, selected: max(0, state.items.count - 1), context: context, line: line, maxListHeight: 560, attach: {}) { _ in } }
                 }.padding(40))
             } else if ProcessInfo.processInfo.arguments.contains("--preview-emoji-picker"), let server = previewModel.current {
                 root = AnyView(EmojiPicker(store: server.emojis, favoriteScope: "preview") { _, _ in })

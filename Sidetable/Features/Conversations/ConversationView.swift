@@ -418,6 +418,7 @@ struct ConversationView: View {
                 candidates: composerSuggestions,
                 commands: CommandContext(commands: server.commands, replying: model.draft(server, room: room).replyTo != nil,
                                          attachments: !(server.files[room] ?? []).isEmpty),
+                attach: server.snapshot.supports("embed:upload") && !model.preview ? { composerState.showFilePicker = true } : nil,
                 insertion: composerState.insertion, referenceNames: server.composerReferenceNames, contextID: server.id.uuidString + "/" + server.account + "/" + room, autofocus: composerState.restoreFocus, focusRequest: composerState.focusRequest,
                 acceptsAttachments: server.snapshot.supports("embed:upload"),
                 pasteFiles: { stageFiles($0) },

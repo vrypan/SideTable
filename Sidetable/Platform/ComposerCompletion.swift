@@ -153,16 +153,22 @@ enum CommandCompletion {
         (command.requires.contains("reply_to") && !context.replying) || (command.requires.contains("body.embeds") && !context.attachments)
     }
 
-    /// Unmet requirements to show as chips, other than the room.
-    static func needs(_ command: ServerCommand, context: CommandContext, line: String) -> [(label: String, met: Bool)] {
+    /// Requirements to show as chips, other than the room.
+    static func needs(_ command: ServerCommand, context: CommandContext, line: String) -> [(field: String, label: String, met: Bool)] {
         command.requires.compactMap { field in
             switch field {
-            case "reply_to": ("a reply", context.replying)
-            case "body.embeds": ("an attachment", context.attachments)
-            case "body.mentions": ("a mention", line.contains("@"))
+            case "reply_to": (field, "a reply", context.replying)
+            case "body.embeds": (field, "an attachment", context.attachments)
+            case "body.mentions": (field, "a mention", line.contains("@"))
             default: nil
             }
         }
+    }
+
+    /// The line names a whole command that still needs an attachment, so Tab
+    /// and the usage strip offer to attach one.
+    static func needsAttachment(_ state: State, context: CommandContext) -> Bool {
+        state.items.isEmpty && !context.attachments && state.command?.requires.contains("body.embeds") == true
     }
 
     /// Tab: complete the prefix that every listed word shares, or else take

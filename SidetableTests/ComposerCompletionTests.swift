@@ -380,5 +380,12 @@ import ApronCore
     let help = try state("/help ")
     #expect(help.arguments && help.items.isEmpty && help.command?.name == "help")
     #expect(CommandCompletion.needs(commands[4], context: context, line: "/kick ").map(\.met) == [false])
+    let avatar = ServerCommand(name: "emoji add", requires: ["body.embeds"])
+    let adding = CommandContext(commands: commands.map { $0.name == "emoji add" ? avatar : $0 })
+    let needsFile = try state("/emoji add ", adding)
+    #expect(CommandCompletion.needsAttachment(needsFile, context: adding))
+    var attached = adding; attached.attachments = true
+    #expect(!CommandCompletion.needsAttachment(needsFile, context: attached))
+    #expect(!CommandCompletion.needsAttachment(try state("/emoji ", adding), context: adding))
     #expect(CommandCompletion.needs(commands[4], context: context, line: "/kick @ada").map(\.met) == [true])
 }
