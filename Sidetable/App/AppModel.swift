@@ -146,6 +146,7 @@ final class AppModel {
         viewedMessages = storage.read("viewed-messages-v1.json", as: [DraftKey: String].self) ?? [:]
         savedDrafts = drafts; savedReadMarkers = readMarkers; savedViewedMessages = viewedMessages
         servers = (storage.read("servers-v1.json", as: [ServerProfile].self) ?? []).map { ServerModel($0) }
+        migratePublicServerAddress()
         workspace.restoreSelection(servers: servers)
         for server in servers {
             restoreCache(server)
@@ -154,6 +155,30 @@ final class AppModel {
         workspace.restorePanelLayout(servers: servers)
         workspace.finishRestoring()
         refreshCacheUsage()
+    }
+    static let publicServerAddress = "wss://server.apron.chat/ws"
+    /// Earlier versions suggested `wss://server.apron.chat/`, but the public
+    /// server's sign-in links use `/ws`, and a token goes only to the address
+    /// that issued it (§3.2.1). Move that one address once, signing out.
+    private func migratePublicServerAddress() {
+        let old = try? ServerAddress.normalize("wss://server.apron.chat/")
+        guard !servers.contains(where: { $0.profile.address == Self.publicServerAddress }),
+              let server = servers.first(where: { (try? ServerAddress.normalize($0.profile.address)) == old }) else { return }
+        let previous = server.profile.address
+        let signedIn = server.profile.accountID != nil || !server.profile.savedAccounts.isEmpty
+        for account in Set(server.profile.savedAccounts + [server.profile.accountID].compactMap { $0 }) {
+            try? credentials.delete(endpoint: previous, account: account)
+        }
+        drafts = drafts.filter { $0.key.server != server.id }
+        readMarkers = readMarkers.filter { $0.key.server != server.id }
+        viewedMessages = viewedMessages.filter { $0.key.server != server.id }
+        try? storage.removeConversationCache(server.id)
+        server.profile.accountID = nil; server.profile.savedAccounts = []
+        server.profile.address = Self.publicServerAddress
+        saveProfiles(); scheduleStateSave()
+        if signedIn {
+            server.error = "Apron’s public server address is now \(Self.publicServerAddress), so you were signed out. Sign in again to continue."
+        }
     }
     var unreadMessageCount: Int { servers.reduce(0) { $0 + $1.unread.values.reduce(0, +) } }
     var current: ServerModel? { servers.first { $0.id == selectedServer } }

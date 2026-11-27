@@ -352,3 +352,29 @@ import ApronCore
     model.selectServer(at: 9)
     #expect(model.selectedServer == servers[0].id)
 }
+
+@MainActor @Test func publicServerMovesToItsWsAddressOnceAndSignsOut() throws {
+    let root = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString)
+    defer { try? FileManager.default.removeItem(at: root) }
+    let storage = LocalStorage(directory: root)
+    let credentials = MemoryCredentialStore()
+    var profile = ServerProfile(address: "wss://server.apron.chat/", accountID: "ada")
+    profile.savedAccounts = ["ben"]
+    let other = ServerProfile(address: "wss://chat.example/", accountID: "cy")
+    try storage.write([profile, other], to: "servers-v1.json")
+    for account in ["ada", "ben"] { credentials.save("t", endpoint: profile.address, account: account) }
+    credentials.save("t", endpoint: other.address, account: "cy")
+
+    let model = AppModel(storage: storage, connectOnLaunch: false, credentials: credentials)
+    let moved = try #require(model.servers.first { $0.id == profile.id })
+    #expect(moved.profile.address == AppModel.publicServerAddress)
+    #expect(moved.profile.accountID == nil && moved.profile.savedAccounts.isEmpty && moved.error != nil)
+    for account in ["ada", "ben"] { #expect(credentials.read(endpoint: profile.address, account: account) == nil) }
+    #expect(model.servers.first { $0.id == other.id }?.profile.accountID == "cy")
+    #expect(credentials.read(endpoint: other.address, account: "cy") == "t")
+    #expect(storage.read("servers-v1.json", as: [ServerProfile].self)?.first?.address == AppModel.publicServerAddress)
+
+    // Not repeated, and never applied when /ws is already in the list.
+    let reopened = AppModel(storage: storage, connectOnLaunch: false, credentials: credentials)
+    #expect(reopened.servers.first { $0.id == profile.id }?.error == nil)
+}
