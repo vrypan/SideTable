@@ -5,10 +5,32 @@
 `PROTOCOL.md` is the unmodified upstream specification reviewed for this implementation:
 
 - Repository: https://github.com/shazow/apron
-- Revision: `687605b61a9f201fa6c6af2f191c6c04e4f4c21e`
-- Protocol version: 10; reviewed 2026-11-08. Upstream document updated 2026-10-30.
-- Previous reviewed revision: `23636cc4dec5f1b8ef00c0c4768c7f383db4001e` (2026-11-03). Earlier changes are recorded below and in [the v9 migration](../plans/010-protocol-v9.md).
-- License: CC0-1.0 for `PROTOCOL.md`; the upstream MIT license for `EXTENSIONS.md` is reproduced in [third-party notices](../THIRD_PARTY_NOTICES.md). The extension snapshot uses the same current revision. The 19 replay fixtures remain at `24b36eaba4ea1c6910b16fe43cbb26faab104b77`, with fixture licenses recorded in [third-party notices](../THIRD_PARTY_NOTICES.md).
+- Revision: `74f999d60d85e6610b1ad4690f4ee056d8707773`
+- Protocol version: 10; reviewed 2026-11-28. Upstream document updated 2026-11-16.
+- Previous reviewed revision: `687605b61a9f201fa6c6af2f191c6c04e4f4c21e` (2026-11-08). Earlier changes are recorded below and in [the v9 migration](../plans/010-protocol-v9.md).
+- License: CC0-1.0 for `PROTOCOL.md`; the upstream MIT license for `EXTENSIONS.md` is reproduced in [third-party notices](../THIRD_PARTY_NOTICES.md). The extension snapshot uses the same current revision: `EXTENSIONS.md` is now an index, and each extension is copied verbatim under [`extensions/`](../extensions/). The 19 replay fixtures remain at `24b36eaba4ea1c6910b16fe43cbb26faab104b77`, with fixture licenses recorded in [third-party notices](../THIRD_PARTY_NOTICES.md).
+
+## OAuth sign-in, passkey page, and extensions (2026-11-28)
+
+Reviewed `687605b6` to `74f999d6`. The version stays 10, but v10 itself changed: external sign-in became an OAuth 2.1 profile, which current servers (apron-server-go, apron-server-cloudflare) require.
+
+| Upstream change | SideTable implementation |
+| --- | --- |
+| External sign-in is OAuth 2.1 with PKCE (§4.12); proposals, `return_url`, and typed external codes are gone | Begin with `{"scheme":"external"}` and read `external.url`. Open it in the default browser with `response_type=code`, `client_id` `chat.sidetable.mac`, `redirect_uri` `chat.sidetable.mac:/signed-in`, an S256 challenge, random `state`, and `resource` derived from the connected address; the page's query is kept verbatim. A matching, unexpired, single-use state redeems `code`, `code_verifier`, `redirect_uri`, and `client_id` on any connection. `access_denied` and other errors end the attempt. Offered on v10 and newer only. `issuer` is not needed because codes are redeemed on the connection. Adding an identity to a signed-in account is not offered. |
+| Passkey page (§4.10.1) | SideTable is not an associated app for any RP ID, so it never runs a WebAuthn ceremony. Passkey sign-in and registration begin with `webauthn` and open the begin result's `external.url` through the same OAuth flow, then finish with `action`, `step: finish`, and the code. A begin without a page leaves nothing pending and explains why. RP ID checks and `prf`/`largeBlob` removal apply only to native ceremonies, which are not implemented. |
+| `server.labels` | Sign-in headings use "Sign in with <label>", single-line and bounded. |
+| `room_set` merges; empty values clear | Edit Room sends `title` (empty when cleared) and `description` only. |
+| Tokens go only to the address that issued them (§3.2.1) | Any address change signs out and deletes saved tokens; sign-in links must name the exact normalized address. A saved `wss://server.apron.chat/` moves once to `/ws`, signing out. |
+| New messages with no text and no embeds are `invalid_params` | The composer never sends an empty message. |
+| Soft line breaks render as hard breaks; rendering both formats is no longer required | Already rendered as line breaks. |
+| Reactions keep their first order (§4.7) | Chips follow the earliest position at which each key appeared (log ID, then index within the user's set), kept across removals. |
+| `auth` may carry `ext` | Used for `ext:auth_external` only. |
+| `ext:auth_external` | One button per option (two or more valid options) under the `labels.external` heading; the choice is sent as `ext.auth_external.prefer` only when listed. |
+| `ext:command_list` | Requested when a draft starts with `/`, kept per account for a day. Commands complete on the first line with hint and description; `reply_to`-requiring commands appear only while replying. |
+| `ext:markdown` | Tables, strikethrough, task lists, code languages, and soft breaks already matched. `\|\|spoilers\|\|` are hidden until clicked and shown as `[spoiler]` in unrendered previews. Bare `apron:?` links are linked without trailing punctuation when navigation would review them. |
+| `ext:bio` may link URLs | Already linked. |
+| `ext:oauth`, trusted federation (`ext:remote`, draft), native passkey recipe | Not implemented: SideTable redeems codes on its connection, federation is a draft, and native ceremonies require an associated domain. |
+| Editorial changes and the conformance suite | No behavior change. Upstream replay fixtures changed only their version fields; the checked-in fixtures stay at `24b36eab`. |
 
 ## Editing, recovery, mutes, and receipts (2026-11-08)
 
@@ -83,7 +105,7 @@ One upstream change, [shazow/apron#99](https://github.com/shazow/apron/pull/99),
 
 ## Scope
 
-The snapshot records the reviewed specification, not a claim that every optional capability is implemented. Native WebAuthn, push registration, RTC, and the experimental actions extension remain outside this update. External sign-in supports a native `sidetable://signin` return URL with client-generated state, plus browser code entry. Servers must allow this native callback; explicit rejection of redirect proposals falls back to code entry. Matching callbacks approve with `external` on the original session, ignoring the callback’s `server` field. Missing, stale, or unknown state on this reserved native callback is rejected. Unsolicited HTTPS token links require explicit review and use the `token` scheme. Reviewed wire versions are 8, 9, and 10. Older and newer versions are allowed with a warning; malformed or missing version announcements are rejected. Sending append/terminal streams remains unsupported.
+The snapshot records the reviewed specification, not a claim that every optional capability is implemented. Native WebAuthn ceremonies, push registration, RTC, `ext:oauth`, and the experimental actions extension remain outside this update. External sign-in and the passkey page use the OAuth flow above, returning to `chat.sidetable.mac:/signed-in`. Matching callbacks redeem on the original session; missing, stale, or unknown state is rejected, and callbacks never select a server. Unsolicited HTTPS token links require explicit review and use the `token` scheme. Reviewed wire versions are 8, 9, and 10. Older and newer versions are allowed with a warning; malformed or missing version announcements are rejected. Sending append/terminal streams remains unsupported.
 
 ## Future updates
 
