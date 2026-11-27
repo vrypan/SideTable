@@ -5,6 +5,7 @@
 ### Fixed
 
 - Clear a room's title when it is emptied in Edit Room. Servers now keep fields that an edit leaves out, so the title is sent empty instead of omitted.
+- Send sign-in tokens only to the exact server address that issued them. Changing a server's address now always signs out and forgets its saved accounts, and sign-in links must name the same address. The public server suggestion now uses its `wss://server.apron.chat/ws` address.
 
 ## 0.5.3 — 2026-11-11
 

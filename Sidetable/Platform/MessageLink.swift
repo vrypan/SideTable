@@ -69,22 +69,20 @@ enum SignInToken {
         var errorDescription: String? {
             switch self {
             case .noToken: "This link does not contain a sign-in token."
-            case .otherServer(let host): "This sign-in link is for \(host), not this server."
+            case .otherServer(let address): "This sign-in link is for \(address), not this server’s address. Add that address as a server, or change this server’s address in Settings, to use it."
             }
         }
     }
 
-    /// Links may name a different path on the same host (the public server's
-    /// links use `/ws`), so only the scheme, host, and port must match.
+    /// A token goes only to the address that issued it (§3.2.1), so the
+    /// link's normalized server address must match exactly.
     static func parse(_ text: String, endpoint: String) throws -> String {
         let text = text.trimmingCharacters(in: .whitespacesAndNewlines)
         guard ["https://", "apron:", "sidetable:"].contains(where: { text.lowercased().hasPrefix($0) }) else { return text }
         let link = try ApronLink(text, relativeTo: endpoint)
         guard let token = link.token else { throw Invalid.noToken }
         let server = try ServerAddress.normalize(endpoint)
-        guard link.server.scheme == server.scheme, link.server.host == server.host, link.server.port == server.port else {
-            throw Invalid.otherServer(link.server.host ?? link.server.absoluteString)
-        }
+        guard link.server == server else { throw Invalid.otherServer(link.server.absoluteString) }
         return token
     }
 

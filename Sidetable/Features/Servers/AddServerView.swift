@@ -16,7 +16,7 @@ struct AddServerView: View {
             Text("Use the full URL when your server requires a path, such as wss://chat.example/ws.").font(.caption).foregroundStyle(.secondary)
             if let error { Text(userText: error).foregroundStyle(.red).font(.callout) }
             HStack {
-                Button("Try Apron’s public server") { address = "wss://server.apron.chat/" }.buttonStyle(.link)
+                Button("Try Apron’s public server") { address = "wss://server.apron.chat/ws" }.buttonStyle(.link)
                 Spacer()
                 Button("Cancel") { dismiss() }.keyboardShortcut(.cancelAction)
                 Button("Connect", action: connect).buttonStyle(.borderedProminent).keyboardShortcut(.defaultAction).disabled(address.isEmpty)

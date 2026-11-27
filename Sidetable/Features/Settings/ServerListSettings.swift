@@ -95,7 +95,7 @@ private struct ServerListDetail: View {
                 }
                 if addressChanged {
                     HStack {
-                        Text("Another path on the same host keeps your sign-in. A different host signs you out.")
+                        Text("Changing the address signs you out and forgets saved accounts. Sign-in tokens are sent only to the address that issued them.")
                             .font(.caption).foregroundStyle(.secondary)
                         Spacer()
                         Button("Revert") { address = server.profile.address; addressError = nil }
@@ -135,9 +135,9 @@ private struct ServerListDetail: View {
         guard addressChanged else { return }
         addressError = nil; addressNotice = nil
         do {
-            let keptSignIn = try model.changeAddress(server, to: address)
+            let changed = try model.changeAddress(server, to: address)
             address = server.profile.address
-            addressNotice = keptSignIn ? nil : "The host changed, so you were signed out. Sign in to the new server."
+            if changed { addressNotice = "Signed out. Sign in at the new address." }
         } catch { addressError = error.localizedDescription }
     }
 }

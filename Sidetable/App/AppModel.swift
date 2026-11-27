@@ -273,38 +273,20 @@ final class AppModel {
     struct AddressInUse: LocalizedError {
         var errorDescription: String? { "Another server in the list already uses this address." }
     }
-    /// Changes a server's address and reconnects. Saved sign-ins move with it when
-    /// only the path changes; a token is never sent to a different host, so changing
-    /// the host signs out and deletes them. Returns whether the sign-in was kept.
+    /// A token goes only to the address that issued it (§3.2.1), so any
+    /// change of address signs out and forgets the saved sign-ins.
+    /// Returns false when the normalized address did not change.
     @discardableResult
     func changeAddress(_ server: ServerModel, to address: String) throws -> Bool {
         let url = try ServerAddress.normalize(address)
         let oldAddress = server.profile.address
-        let old = try? ServerAddress.normalize(oldAddress)
-        guard url != old else { return true }
+        guard url != (try? ServerAddress.normalize(oldAddress)) else { return false }
         if servers.contains(where: { $0 !== server && (try? ServerAddress.normalize($0.profile.address)) == url }) { throw AddressInUse() }
-        let sameHost = old?.scheme == url.scheme && old?.host == url.host && old?.port == url.port
-        if sameHost {
-            let accounts = Set(server.profile.savedAccounts + [server.profile.accountID].compactMap { $0 })
-            // Keep the old endpoint usable if any credential copy fails. Copies
-            // already written to the new endpoint are safe to retry.
-            for account in accounts {
-                guard let token = credentials.read(endpoint: oldAddress, account: account) else { continue }
-                try credentials.save(token, endpoint: url.absoluteString, account: account)
-            }
-            var migrated = server.profile
-            migrated.address = url.absoluteString
-            try storage.write(servers.map { $0 === server ? migrated : $0.profile }, to: "servers-v1.json")
-            server.profile = migrated
-            for account in accounts { try? credentials.delete(endpoint: oldAddress, account: account) }
-            connect(server)
-            return true
-        }
         signOut(server)
         for account in server.profile.savedAccounts { try? credentials.delete(endpoint: oldAddress, account: account) }
         server.profile.savedAccounts = []
         server.profile.address = url.absoluteString; saveProfiles(); connect(server, useToken: false)
-        return false
+        return true
     }
     func setConnectionAvailable(_ available: Bool) {
         guard !preview, available != connectionAvailable else { return }

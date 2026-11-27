@@ -310,7 +310,7 @@ import ApronCore
     #expect(profile.accountID == "ada" && profile.savedAccounts.isEmpty)
 }
 
-@MainActor @Test func serverAddressChangesKeepSignInOnlyOnTheSameHost() throws {
+@MainActor @Test func serverAddressChangesNeverCarryTokens() throws {
     let credentials = MemoryCredentialStore()
     let root = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString)
     defer { try? FileManager.default.removeItem(at: root) }
@@ -324,19 +324,14 @@ import ApronCore
     credentials.save("token-ben", endpoint: "wss://127.0.0.1:9/", account: "ben")
 
     #expect(throws: AppModel.AddressInUse.self) { try model.changeAddress(first, to: "wss://127.0.0.1:10/") }
+    #expect(try !model.changeAddress(first, to: "127.0.0.1:9"))
+    #expect(first.profile.accountID == "ada")
 
-    // Another path on the same host moves the saved sign-ins.
+    // Even another path on the same host signs out and deletes the tokens.
     #expect(try model.changeAddress(first, to: "127.0.0.1:9/ws"))
-    #expect(first.profile.address == "wss://127.0.0.1:9/ws" && first.profile.accountID == "ada")
-    #expect(credentials.read(endpoint: "wss://127.0.0.1:9/ws", account: "ada") == "token-ada")
-    #expect(credentials.read(endpoint: "wss://127.0.0.1:9/ws", account: "ben") == "token-ben")
-    #expect(credentials.read(endpoint: "wss://127.0.0.1:9/", account: "ada") == nil)
-
-    // A different host never receives the tokens: they are deleted.
-    #expect(try !model.changeAddress(first, to: "wss://127.0.0.2:9/ws"))
-    #expect(first.profile.address == "wss://127.0.0.2:9/ws")
+    #expect(first.profile.address == "wss://127.0.0.1:9/ws")
     #expect(first.profile.accountID == nil && first.profile.savedAccounts.isEmpty)
-    for endpoint in ["wss://127.0.0.1:9/ws", "wss://127.0.0.2:9/ws"] {
+    for endpoint in ["wss://127.0.0.1:9/", "wss://127.0.0.1:9/ws"] {
         #expect(credentials.read(endpoint: endpoint, account: "ada") == nil)
         #expect(credentials.read(endpoint: endpoint, account: "ben") == nil)
     }
@@ -356,45 +351,4 @@ import ApronCore
     #expect(model.selectedServer == servers[0].id)
     model.selectServer(at: 9)
     #expect(model.selectedServer == servers[0].id)
-}
-
-@MainActor private final class FailingMigrationCredentials: CredentialStore {
-    let memory = MemoryCredentialStore()
-    var copies = 0
-    var failSecondCopy = true
-    func read(endpoint: String, account: String) -> String? { memory.read(endpoint: endpoint, account: account) }
-    func save(_ token: String, endpoint: String, account: String) throws {
-        copies += 1
-        if failSecondCopy && copies == 2 { throw CocoaError(.fileWriteNoPermission) }
-        memory.save(token, endpoint: endpoint, account: account)
-    }
-    func delete(endpoint: String, account: String) { memory.delete(endpoint: endpoint, account: account) }
-}
-
-@MainActor @Test func failedAddressMigrationPreservesEveryOriginalCredential() throws {
-    let root = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString)
-    defer { try? FileManager.default.removeItem(at: root) }
-    let credentials = FailingMigrationCredentials()
-    let model = AppModel(storage: LocalStorage(directory: root), connectOnLaunch: false, credentials: credentials)
-    let old = "wss://127.0.0.1:9/", new = "wss://127.0.0.1:9/ws"
-    let server = ServerModel(ServerProfile(address: old, accountID: "ada"))
-    server.profile.savedAccounts = ["ben"]
-    model.servers = [server]
-    for account in ["ada", "ben"] { credentials.memory.save(account + "-token", endpoint: old, account: account) }
-    #expect(throws: (any Error).self) { try model.changeAddress(server, to: new) }
-    #expect(server.profile.address == old && server.session == nil)
-    for account in ["ada", "ben"] { #expect(credentials.read(endpoint: old, account: account) == account + "-token") }
-    credentials.failSecondCopy = false
-    let blockedProfile = root.appendingPathComponent("servers-v1.json")
-    try FileManager.default.createDirectory(at: blockedProfile, withIntermediateDirectories: true)
-    #expect(throws: (any Error).self) { try model.changeAddress(server, to: new) }
-    #expect(server.profile.address == old && server.session == nil)
-    for account in ["ada", "ben"] { #expect(credentials.read(endpoint: old, account: account) == account + "-token") }
-    try FileManager.default.removeItem(at: blockedProfile)
-    #expect(try model.changeAddress(server, to: new))
-    for account in ["ada", "ben"] {
-        #expect(credentials.read(endpoint: new, account: account) == account + "-token")
-        #expect(credentials.read(endpoint: old, account: account) == nil)
-    }
-    server.connection.stop()
 }

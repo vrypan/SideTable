@@ -274,12 +274,14 @@ private actor LinkTransport: ChatTransport {
     #expect(ServerLink.url(endpoint: "wss://user:secret@chat.example/") == nil)
 }
 
-@Test func signInTokensAcceptBareTokensAndSameHostLinks() throws {
-    let endpoint = "wss://server.apron.chat/"
+@Test func signInTokensAcceptBareTokensAndLinksForTheSameAddress() throws {
+    let endpoint = "wss://server.apron.chat/ws"
     #expect(try SignInToken.parse("  apron_device_abc \n", endpoint: endpoint) == "apron_device_abc")
     let link = "https://link.apron.chat/#server=wss%3A%2F%2Fserver.apron.chat%2Fws&token=apron_device_abc"
     #expect(try SignInToken.parse(link, endpoint: endpoint) == "apron_device_abc")
-    #expect(try SignInToken.parse(link, endpoint: "server.apron.chat") == "apron_device_abc")
+    #expect(try SignInToken.parse(link, endpoint: "server.apron.chat/ws") == "apron_device_abc")
+    // A token goes only to the address that issued it, not another path on the host.
+    #expect(throws: SignInToken.Invalid.self) { try SignInToken.parse(link, endpoint: "wss://server.apron.chat/") }
     #expect(throws: SignInToken.Invalid.self) {
         try SignInToken.parse("https://link.apron.chat/#server=wss://other.example/&token=secret", endpoint: endpoint)
     }
