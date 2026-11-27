@@ -309,27 +309,30 @@ private func eventually(_ condition: () async -> Bool) async throws {
     await session.stop()
 }
 
-@Test(arguments: [9.0, 10.0, 11.0]) func externalCodeSignInAndTokenResume(version: Double) async throws {
+@Test(arguments: [10.0, 11.0]) func externalCodeSignInAndTokenResume(version: Double) async throws {
     let first = ScriptedTransport(version: version, auth: ["external", "token"], authResults: [
-        ["url": .string("https://chat.example/login?p=opaque")],
+        ["external": .object(["url": .string("https://chat.example/oauth/authorize?p=opaque"), "issuer": .string("https://id.example")])],
         ["you": .object(["user_id": .string("ada@example.com")]), "token": .string("resume-token")]
     ])
     let second = ScriptedTransport(version: version, auth: ["external", "token"])
     let sockets = TransportSequence([first, second])
     let session = ApronSession(transportFactory: { await sockets.next() })
     await session.start(); try await waitUntil(session, .signIn)
-    #expect(try await session.requestExternalSignIn().host == "chat.example")
+    #expect(try await session.beginExternalSignIn() == ExternalSignIn.Begin(
+        url: URL(string: "https://chat.example/oauth/authorize?p=opaque")!, issuer: "https://id.example"))
     #expect(await session.snapshot().pendingSignIn == "external")
     #expect(await session.snapshot().you.isEmpty)
     let proposal = try #require(await first.sent.first)
     #expect(proposal.params?.string("scheme") == "external")
-    #expect(proposal.params?["return_url"] == nil)
-    #expect(proposal.params?["token"] == nil)
-    try await session.authenticate(scheme: "external", fields: ["token": .string("123456")])
+    #expect(Set(proposal.params?.keys ?? [:].keys) == ["scheme", "agent"])
+    let redemption: JSONObject = ["code": .string("Hk41"), "code_verifier": .string("verifier"),
+                                  "redirect_uri": .string("chat.sidetable.mac:/signed-in"), "client_id": .string("chat.sidetable.mac")]
+    try await session.authenticate(scheme: "external", fields: redemption)
     #expect(await session.snapshot().phase == .ready)
     #expect(await session.snapshot().pendingSignIn == nil)
     #expect(await session.snapshot().you.string("user_id") == "ada@example.com")
-    #expect(await first.sent.last?.params?.string("token") == "123456")
+    #expect(await first.sent.last?.params?.string("code") == "Hk41")
+    #expect(await first.sent.last?.params?.string("code_verifier") == "verifier")
     await session.reconnect(); try await waitUntil(session, .ready)
     #expect(await second.sent.first?.params?.string("scheme") == "token")
     #expect(await second.sent.first?.params?.string("token") == "resume-token")
@@ -337,16 +340,16 @@ private func eventually(_ condition: () async -> Bool) async throws {
 }
 
 @Test func proposalsReplaceEachOtherAndDisconnectClearsCodeEntry() async throws {
-    let socket = ScriptedTransport(auth: ["external", "email", "token"], authResults: [
-        ["url": .string("https://chat.example/login")], [:],
-        ["url": .string("javascript:alert(1)")]
+    let socket = ScriptedTransport(version: 10, auth: ["external", "email", "token"], authResults: [
+        ["external": .object(["url": .string("https://chat.example/login")])], [:],
+        ["external": .object(["url": .string("javascript:alert(1)")])]
     ])
     let session = ApronSession(transportFactory: { socket })
     await session.start(); try await waitUntil(session, .signIn)
-    _ = try await session.requestExternalSignIn()
+    _ = try await session.beginExternalSignIn()
     try await session.requestEmail("ada@example.com")
     #expect(await session.snapshot().pendingSignIn == "email")
-    await #expect(throws: ClientError.self) { try await session.requestExternalSignIn() }
+    await #expect(throws: ClientError.self) { try await session.beginExternalSignIn() }
     #expect(await session.snapshot().pendingSignIn == nil)
     #expect(await session.snapshot().phase == .signIn)
     try await session.requestEmail("ada@example.com")
@@ -358,10 +361,10 @@ private func eventually(_ condition: () async -> Bool) async throws {
 
 @Test(arguments: ["email", "external"])
 func rejectedResumeTokenAllowsNewSignIn(scheme: String) async throws {
-    let first = ScriptedTransport(auth: ["token"], authResults: [
+    let first = ScriptedTransport(version: 10, auth: ["token"], authResults: [
         ["you": .object(["user_id": .string("ada")]), "token": .string("expired-token")]
     ])
-    let second = ScriptedTransport(auth: ["token", scheme])
+    let second = ScriptedTransport(version: 10, auth: ["token", scheme])
     await second.ignoreMethod("auth")
     let sockets = TransportSequence([first, second])
     let session = ApronSession(transportFactory: { await sockets.next() })
@@ -375,12 +378,12 @@ func rejectedResumeTokenAllowsNewSignIn(scheme: String) async throws {
     #expect(await session.snapshot().you.string("user_id") == "ada")
     let proposal = Task {
         if scheme == "email" { try await session.requestEmail("ada@example.com") }
-        else { _ = try await session.requestExternalSignIn() }
+        else { _ = try await session.beginExternalSignIn() }
     }
     try await eventually { await second.sent.count == 2 }
     let request = try #require(await second.sent.last)
     #expect(request.params?.string("scheme") == scheme)
-    await second.push(WireFrame(id: request.id, result: ["url": .string("https://chat.example/login")]))
+    await second.push(WireFrame(id: request.id, result: ["external": .object(["url": .string("https://chat.example/login")])]))
     try await proposal.value
     #expect(await session.snapshot().pendingSignIn == scheme)
     await session.stop()
@@ -400,13 +403,13 @@ func rejectedResumeTokenAllowsNewSignIn(scheme: String) async throws {
 }
 
 @Test func disconnectedProposalCannotOpenPageOrReplaceNewState() async throws {
-    let first = ScriptedTransport(auth: ["external", "token"])
+    let first = ScriptedTransport(version: 10, auth: ["external", "token"])
     await first.ignoreMethod("auth")
-    let second = ScriptedTransport(auth: ["external", "token"])
+    let second = ScriptedTransport(version: 10, auth: ["external", "token"])
     let sockets = TransportSequence([first, second])
     let session = ApronSession(transportFactory: { await sockets.next() })
     await session.start(); try await waitUntil(session, .signIn)
-    let proposal = Task { try await session.requestExternalSignIn() }
+    let proposal = Task { try await session.beginExternalSignIn() }
     try await eventually { await first.sent.count == 1 }
     await #expect(throws: ClientError.self) { try await session.requestEmail("ada@example.com") }
     await session.reconnect()
@@ -418,19 +421,19 @@ func rejectedResumeTokenAllowsNewSignIn(scheme: String) async throws {
 }
 
 @Test func failedCodeCanBeRetriedWithoutCreatingAnotherProposal() async throws {
-    let socket = ScriptedTransport(auth: ["external", "token"], authResults: [["url": .string("https://chat.example/login")]])
+    let socket = ScriptedTransport(version: 10, auth: ["external", "token"], authResults: [["external": .object(["url": .string("https://chat.example/login")])]])
     let session = ApronSession(transportFactory: { socket })
     await session.start(); try await waitUntil(session, .signIn)
-    _ = try await session.requestExternalSignIn()
+    _ = try await session.beginExternalSignIn()
     await socket.ignoreMethod("auth")
-    let approval = Task { try await session.authenticate(scheme: "external", fields: ["token": .string("wrong")]) }
+    let approval = Task { try await session.authenticate(scheme: "external", fields: ["code": .string("wrong")]) }
     try await eventually { await socket.sent.count == 2 }
     let request = try #require(await socket.sent.last)
     await socket.push(WireFrame(id: request.id, error: RPCError(code: -32001, message: "Invalid code")))
     await #expect(throws: RPCError.self) { try await approval.value }
     #expect(await session.snapshot().phase == .signIn)
     #expect(await session.snapshot().pendingSignIn == "external")
-    let retry = Task { try await session.authenticate(scheme: "external", fields: ["token": .string("correct")]) }
+    let retry = Task { try await session.authenticate(scheme: "external", fields: ["code": .string("correct")]) }
     try await eventually { await socket.sent.count == 3 }
     let retried = try #require(await socket.sent.last)
     await socket.push(WireFrame(id: retried.id, result: ["you": .object(["user_id": .string("ada")]), "token": .string("resume")]))
@@ -440,11 +443,11 @@ func rejectedResumeTokenAllowsNewSignIn(scheme: String) async throws {
     await session.stop()
 }
 
-@Test func externalSignInRequiresAdvertisedV9Scheme() async throws {
-    for socket in [ScriptedTransport(version: 8, auth: ["external"]), ScriptedTransport(version: 9)] {
+@Test func externalSignInRequiresAdvertisedV10Scheme() async throws {
+    for socket in [ScriptedTransport(version: 9, auth: ["external"]), ScriptedTransport(version: 10)] {
         let session = ApronSession(transportFactory: { socket })
         await session.start(); try await waitUntil(session, .signIn)
-        await #expect(throws: ClientError.self) { try await session.requestExternalSignIn() }
+        await #expect(throws: ClientError.self) { try await session.beginExternalSignIn() }
         #expect(await socket.sent.isEmpty)
         await session.stop()
     }
@@ -1030,10 +1033,10 @@ extension ScriptedTransport {
 }
 
 @Test(arguments: ["guest", "email", "external"]) func idleSignInRespectsServerRetryDelay(scheme: String) async throws {
-    let first = ScriptedTransport(auth: [scheme])
+    let first = ScriptedTransport(version: 10, auth: [scheme])
     let response: JSONObject = scheme == "guest" ? ["you": .object(["user_id": .string("ada")])]
-        : scheme == "external" ? ["url": .string("https://example.com/login")] : [:]
-    let second = ScriptedTransport(auth: [scheme], authResults: [response])
+        : scheme == "external" ? ["external": .object(["url": .string("https://example.com/login")])] : [:]
+    let second = ScriptedTransport(version: 10, auth: [scheme], authResults: [response])
     let sockets = TransportSequence([first, second])
     let session = ApronSession(transportFactory: { await sockets.next() })
     await session.start(); try await waitUntil(session, .signIn)
@@ -1043,7 +1046,7 @@ extension ScriptedTransport {
     let attempt = Task {
         switch scheme {
         case "email": try await session.requestEmail("ada@example.com")
-        case "external": _ = try await session.requestExternalSignIn()
+        case "external": _ = try await session.beginExternalSignIn()
         default: try await session.authenticate(scheme: scheme, fields: [:])
         }
     }
@@ -1195,31 +1198,20 @@ private func liveRoom(_ id: String, parent: String? = nil) -> JSONValue {
     await session.stop()
 }
 
-@Test func externalRedirectProposalCarriesClientState() async throws {
-    let socket = ScriptedTransport(auth: ["external"], authResults: [["url": .string("https://example.com/login")]])
-    let session = ApronSession(transportFactory: { socket })
+@Test func lostSocketDuringExternalSignInKeepsTheCodeUsable() async throws {
+    let first = ScriptedTransport(version: 10, auth: ["external", "token"], authResults: [["external": .object(["url": .string("https://chat.example/login")])]])
+    let second = ScriptedTransport(version: 10, auth: ["external", "token"])
+    let sockets = TransportSequence([first, second])
+    let session = ApronSession(transportFactory: { await sockets.next() })
     await session.start(); try await waitUntil(session, .signIn)
-    let callback = URL(string: "sidetable://signin")!
-    _ = try await session.requestExternalSignIn(returnURL: callback, state: "random-client-state")
-    let proposal = try #require(await socket.sent.first { $0.method == "auth" }?.params)
-    #expect(proposal.string("return_url") == callback.absoluteString)
-    #expect(proposal.string("state") == "random-client-state")
-    #expect(proposal.string("scheme") == "external")
-    try await session.authenticate(scheme: "external", fields: ["token": .string("long-link-token")])
+    _ = try await session.beginExternalSignIn()
+    await first.close()
+    try await eventually { await session.snapshot().pendingSignIn == nil }
+    // The code works on any connection (§4.12.2), so no "request a new code" error.
+    #expect(await session.snapshot().error == nil)
+    try await session.authenticate(scheme: "external", fields: ["code": .string("Hk41")])
+    #expect(await second.sent.first { $0.method == "auth" }?.params?.string("code") == "Hk41")
     #expect(await session.snapshot().phase == .ready)
-    await session.stop()
-}
-
-@Test func externalRedirectRejectsInvalidProposalBeforeSending() async throws {
-    let socket = ScriptedTransport(auth: ["external"])
-    let session = ApronSession(transportFactory: { socket })
-    await session.start(); try await waitUntil(session, .signIn)
-    for state in [nil, "", String(repeating: "é", count: 129)] as [String?] {
-        await #expect(throws: ClientError.self) {
-            try await session.requestExternalSignIn(returnURL: URL(string: "sidetable://signin")!, state: state)
-        }
-    }
-    #expect(await socket.sent.filter { $0.method == "auth" }.isEmpty)
     await session.stop()
 }
 

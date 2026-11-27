@@ -278,9 +278,10 @@ public actor ApronSession {
         guard epoch == generation, !stopped else { return }
         if state.phase == .signIn, !authenticatedConnection, !state.server.isEmpty {
             // Servers may close sockets that stay unauthenticated. Keep the sign-in
-            // screen without reconnecting or reporting an error; a pending code was
-            // tied to this socket, so say that it needs to be requested again.
-            let codePending = state.pendingSignIn != nil
+            // screen without reconnecting or reporting an error. A pending email code
+            // was tied to this socket, so say that it needs to be requested again; an
+            // external sign-in's code works on any connection (§4.12.2).
+            let codePending = state.pendingSignIn != nil && state.pendingSignIn != "external"
             let old = invalidateConnection()
             signInIdle = true
             state.error = codePending ? "The connection closed before the code was used. Request a new code." : nil
@@ -597,20 +598,10 @@ public actor ApronSession {
         _ = try await proposeSignIn(scheme: "email", fields: ["email": .string(email)])
     }
 
-    public func requestExternalSignIn(returnURL: URL? = nil, state: String? = nil) async throws -> URL {
-        var fields: JSONObject = [:]
-        if let state {
-            guard !state.isEmpty, state.utf8.count <= 256 else { throw ClientError.invalidSignInProposal }
-            fields["state"] = .string(state)
-        }
-        if let returnURL {
-            guard state != nil, let parts = URLComponents(url: returnURL, resolvingAgainstBaseURL: false),
-                  parts.scheme != nil, parts.host?.isEmpty == false, parts.user == nil, parts.password == nil,
-                  parts.fragment == nil else { throw ClientError.invalidSignInProposal }
-            fields["return_url"] = .string(returnURL.absoluteString)
-        }
-        let result = try await proposeSignIn(scheme: "external", fields: fields)
-        return try ExternalSignIn.url(result.string("url") ?? "")
+    /// Begins external sign-in (§4.12.1). It authenticates nothing; the code
+    /// that the page returns is redeemed with `authenticate(scheme: "external")`.
+    public func beginExternalSignIn() async throws -> ExternalSignIn.Begin {
+        try ExternalSignIn.Begin(try await proposeSignIn(scheme: "external", fields: [:]))
     }
 
     private func proposeSignIn(scheme: String, fields: JSONObject) async throws -> JSONObject {
@@ -625,7 +616,7 @@ public actor ApronSession {
         do {
             let result = try await request("auth", params: params)
             guard epoch == generation else { throw ClientError.disconnected }
-            if scheme == "external" { _ = try ExternalSignIn.url(result.string("url") ?? "") }
+            if scheme == "external" { _ = try ExternalSignIn.Begin(result) }
             state.pendingSignIn = scheme; state.phase = .signIn; publish()
             return result
         } catch {

@@ -1,4 +1,5 @@
 import Foundation
+import CryptoKit
 
 public enum JSONValue: Codable, Sendable, Equatable, Hashable {
     case null, bool(Bool), number(Double), string(String), array([JSONValue]), object([String: JSONValue])
@@ -90,7 +91,7 @@ public enum ClientError: Error, LocalizedError, Sendable {
         case .disconnected: "The connection closed. Delivery may be uncertain."
         case .timeout: "The server did not reply. Delivery may be uncertain."
         case .unsupportedVersion: "The server did not announce a valid Apron protocol version."
-        case .invalidSignInProposal: "The browser sign-in request has an invalid return address or state."
+        case .invalidSignInProposal: "The browser sign-in could not be prepared for this server address."
         case .invalidSignInURL: "The server returned an invalid sign-in URL. Use HTTPS, or HTTP on localhost."
         case .invalidHistory: "The server returned inconsistent history. Please reconnect."
         case .notReady: "Wait until the conversation finishes connecting."
@@ -167,11 +168,14 @@ public enum ApronProtocol {
     }
 }
 
+/// External sign-in (§4.12): the OAuth 2.1 authorization code grant with PKCE.
 public enum ExternalSignIn {
+    /// The OAuth profile arrived in v10; v9 used proposals with `return_url`.
     public static func supports(_ version: JSONValue?) -> Bool {
-        (ApronProtocol.validVersion(version) ?? 0) >= 9
+        (ApronProtocol.validVersion(version) ?? 0) >= 10
     }
 
+    /// Only an absolute https URL, or http on a loopback host (§4.12.1).
     public static func url(_ value: String) throws -> URL {
         guard let parts = URLComponents(string: value), let host = parts.host, !host.isEmpty,
               parts.user == nil, parts.password == nil,
@@ -179,6 +183,70 @@ public enum ExternalSignIn {
               scheme == "https" || (scheme == "http" && ["localhost", "127.0.0.1", "[::1]", "::1"].contains(host.lowercased())),
               let url = parts.url else { throw ClientError.invalidSignInURL }
         return url
+    }
+
+    /// A begin result's `external`: the sign-in page, and its authorization server.
+    public struct Begin: Sendable, Equatable {
+        public let url: URL
+        public let issuer: String?
+        public init(url: URL, issuer: String? = nil) { self.url = url; self.issuer = issuer }
+        public init(_ result: JSONObject) throws {
+            let external = result.object("external")
+            try self.init(url: ExternalSignIn.url(external.string("url") ?? ""), issuer: external.string("issuer"))
+        }
+    }
+
+    public struct PKCE: Sendable, Equatable {
+        public let verifier: String
+        public var challenge: String { ExternalSignIn.base64URL(Data(SHA256.hash(data: Data(verifier.utf8)))) }
+        public init(verifier: String) { self.verifier = verifier }
+        /// 32 random bytes: a 43-character verifier (RFC 7636 §4.1).
+        public static func random() -> PKCE {
+            var generator = SystemRandomNumberGenerator()
+            return PKCE(verifier: ExternalSignIn.base64URL(Data((0..<32).map { _ in UInt8.random(in: .min ... .max, using: &generator) })))
+        }
+    }
+
+    /// The server's origin, which clients send as `resource` (§4.12.1):
+    /// `https://` plus the address's host and port, or `http://` for `ws://`.
+    /// Always derived from the address the client connected to.
+    public static func origin(of address: URL) -> String? {
+        guard let parts = URLComponents(url: address, resolvingAgainstBaseURL: false),
+              let host = parts.percentEncodedHost, !host.isEmpty,
+              let scheme = parts.scheme?.lowercased(), ["ws", "wss"].contains(scheme) else { return nil }
+        let secure = scheme == "wss"
+        var origin = (secure ? "https://" : "http://") + host.lowercased()
+        if let port = parts.port, port != (secure ? 443 : 80) { origin += ":\(port)" }
+        return origin
+    }
+
+    /// The sign-in page with the client's parameters added (§4.12.2). The
+    /// page's own query is kept byte for byte, except a parameter that this
+    /// client sets, which the server never sends.
+    public static func authorizationURL(_ page: URL, clientID: String, redirectURI: String, pkce: PKCE,
+                                        state: String, resource: String) -> URL? {
+        guard var parts = URLComponents(url: page, resolvingAgainstBaseURL: false) else { return nil }
+        let ours: KeyValuePairs = ["response_type": "code", "client_id": clientID, "redirect_uri": redirectURI,
+                                   "code_challenge": pkce.challenge, "code_challenge_method": "S256",
+                                   "state": state, "resource": resource]
+        let names = Set(ours.map(\.key))
+        var pieces = (parts.percentEncodedQuery ?? "").split(separator: "&").map(String.init).filter { piece in
+            let name = piece.split(separator: "=", maxSplits: 1).first.map(String.init) ?? ""
+            return !names.contains(name.removingPercentEncoding ?? name)
+        }
+        pieces += ours.map { encode($0.key) + "=" + encode($0.value) }
+        parts.percentEncodedQuery = pieces.joined(separator: "&")
+        return parts.url
+    }
+
+    static func base64URL(_ data: Data) -> String {
+        data.base64EncodedString().replacingOccurrences(of: "+", with: "-")
+            .replacingOccurrences(of: "/", with: "_").replacingOccurrences(of: "=", with: "")
+    }
+
+    private static let unreserved = CharacterSet(charactersIn: "ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789-._~")
+    private static func encode(_ value: String) -> String {
+        value.addingPercentEncoding(withAllowedCharacters: unreserved) ?? value
     }
 }
 

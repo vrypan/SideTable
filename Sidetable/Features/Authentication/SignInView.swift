@@ -9,7 +9,6 @@ struct SignInView: View {
     @State private var token = ""
     @State private var email = ""
     @State private var code = ""
-    @State private var externalCode = ""
     @State private var tokenExpanded: Bool?
     var body: some View {
         ScrollView {
@@ -64,24 +63,14 @@ struct SignInView: View {
                         VStack(alignment: .leading, spacing: 10) {
                             Text("Sign in or create an account on the server’s website, then allow it to return to SideTable.")
                                 .font(.caption).foregroundStyle(.secondary)
-                            Button("Open Sign-in Page") {
-                                externalCode = ""; model.requestExternalSignIn(server: server)
-                            }
+                            Button("Open Sign-in Page") { model.requestExternalSignIn(server: server) }
+                                .disabled(server.connection.busy)
                             if server.connection.awaitingBrowserReturn {
-                                Text("Waiting for your browser. If the website cannot return here, use a code instead.")
-                                    .font(.caption).foregroundStyle(.secondary)
-                            }
-                            Button("Use Code Instead") {
-                                externalCode = ""; model.requestExternalSignIn(server: server, useRedirect: false)
-                            }
-                            if server.snapshot.pendingSignIn == "external", !server.connection.awaitingBrowserReturn {
-                                SecureField("Code from the website", text: $externalCode).textFieldStyle(.roundedBorder)
-                                Button("Verify Code") {
-                                    model.signIn(server, scheme: "external", fields: ["token": .string(externalCode.trimmingCharacters(in: .whitespacesAndNewlines))])
-                                    externalCode = ""
-                                }.disabled(externalCode.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty)
-                                Text("Use only a code from the page you opened here. If the connection is lost, open a new sign-in page.")
-                                    .font(.caption).foregroundStyle(.secondary)
+                                HStack {
+                                    Text("Waiting for your browser. Confirm there to return to SideTable.")
+                                        .font(.caption).foregroundStyle(.secondary)
+                                    Button("Cancel") { server.connection.cancelBrowserSignIn() }.buttonStyle(.link).font(.caption)
+                                }
                             }
                         }.padding(8).frame(maxWidth: .infinity, alignment: .leading)
                     }

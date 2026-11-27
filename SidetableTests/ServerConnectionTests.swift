@@ -4,12 +4,10 @@ import ApronCore
 @testable import Sidetable
 
 private actor ConnectionTransport: ChatTransport {
-    private var frames = [WireFrame(method: "server", params: ["apron": .number(9), "auth": .array([.string("guest"), .string("email"), .string("external")])])]
+    private var frames = [WireFrame(method: "server", params: ["apron": .number(10), "auth": .array([.string("guest"), .string("email"), .string("external")])])]
     private var receiver: CheckedContinuation<WireFrame, any Error>?
     private(set) var authRequests = 0
     private(set) var authParams: [JSONObject] = []
-    private let rejectRedirect: Bool
-    init(rejectRedirect: Bool = false) { self.rejectRedirect = rejectRedirect }
     private(set) var closed = false
     private var held: WireFrame?
 
@@ -18,15 +16,11 @@ private actor ConnectionTransport: ChatTransport {
         if frame.method == "auth" {
             authRequests += 1
             authParams.append(frame.params ?? [:])
-            if rejectRedirect, frame.params?["return_url"] != nil {
-                push(WireFrame(id: id, error: RPCError(code: -32602, message: "Return URL not allowed")))
-                return
-            }
-            if frame.params?["token"] != nil {
+            if frame.params?["token"] != nil || frame.params?["code"] != nil {
                 held = WireFrame(id: id, result: ["you": .object(["user_id": .string("ada")]), "token": .string("saved-token")])
                 return
             }
-            held = WireFrame(id: id, result: ["url": .string("https://example.com/sign-in")])
+            held = WireFrame(id: id, result: ["external": .object(["url": .string("https://example.com/sign-in?provider=x")])])
         } else { push(WireFrame(id: id, result: [:])) }
     }
     func release() {
@@ -103,7 +97,14 @@ private actor ConnectionTransport: ChatTransport {
     try await waitForConnection { await transport.authRequests == 1 }
     await transport.release()
     try await waitForConnection { !connection.busy }
-    #expect(opened.map(\.absoluteString) == ["https://example.com/sign-in"])
+    let page = try #require(opened.first.flatMap { URLComponents(url: $0, resolvingAgainstBaseURL: false) })
+    #expect(opened.count == 1 && page.host == "example.com" && page.path == "/sign-in")
+    let query = Dictionary(uniqueKeysWithValues: (page.queryItems ?? []).map { ($0.name, $0.value ?? "") })
+    #expect(query["provider"] == "x" && query["response_type"] == "code" && query["code_challenge_method"] == "S256")
+    #expect(query["client_id"] == "chat.sidetable.mac" && query["redirect_uri"] == "chat.sidetable.mac:/signed-in")
+    #expect(query["resource"] == "https://example.com" && query["state"]?.isEmpty == false)
+    #expect(query["code_challenge"]?.count == 43)
+    #expect(!connection.awaitingBrowserReturn)
     #expect(error == "The sign-in page could not be opened. Check your default browser and try again.")
 }
 
@@ -146,16 +147,19 @@ private actor ConnectionTransport: ChatTransport {
 @Test func browserCallbacksValidateAndExpire() throws {
     let now = Date()
     let attempt = BrowserSignIn.Attempt(now: now)
-    let url = URL(string: "sidetable://signin#token=a%2Bb%3Dc&state=\(attempt.state)&server=wss%3A%2F%2Fevil.example")!
+    let url = URL(string: "chat.sidetable.mac:/signed-in?code=a%2Bb%3Dc&state=\(attempt.state)&iss=https%3A%2F%2Fevil.example")!
     let callback = try #require(BrowserSignIn.parse(url))
-    #expect(callback.token == "a+b=c")
+    #expect(callback.outcome == .code("a+b=c"))
     #expect(attempt.matches(callback, now: now))
     #expect(!attempt.matches(callback, now: now.addingTimeInterval(BrowserSignIn.lifetime)))
     #expect(!BrowserSignIn.Attempt(now: now).matches(callback, now: now))
-    for raw in ["sidetable://signin#token=secret", "sidetable://signin#state=s&token=",
-                "sidetable://signin#state=s&state=s&token=t", "sidetable://signin#state=s&token=a&token=b",
-                "sidetable://signin?state=s#token=t", "sidetable://signin/path#state=s&token=t",
-                "sidetable://user@signin#state=s&token=t", "sidetable://signin#state=s&token=a%0Ab"] {
+    #expect(BrowserSignIn.parse(URL(string: "chat.sidetable.mac:/signed-in?error=access_denied&state=s")!)?.outcome == .declined)
+    #expect(BrowserSignIn.parse(URL(string: "chat.sidetable.mac:/signed-in?error=server_error%20%3Cb%3E&state=s")!)?.outcome == .failed("server_error"))
+    for raw in ["chat.sidetable.mac:/signed-in?code=secret", "chat.sidetable.mac:/signed-in?state=s&code=",
+                "chat.sidetable.mac:/signed-in?state=s&state=s&code=t", "chat.sidetable.mac:/signed-in?state=s&code=a&code=b",
+                "chat.sidetable.mac:/signed-in?state=s#code=t", "chat.sidetable.mac:/other?state=s&code=t",
+                "chat.sidetable.mac://host/signed-in?state=s&code=t", "chat.sidetable.mac:/signed-in?state=s&code=a%0Ab",
+                "sidetable://signin#state=s&token=t"] {
         #expect(BrowserSignIn.parse(URL(string: raw)!) == nil)
     }
 }
@@ -173,14 +177,14 @@ private actor ConnectionTransport: ChatTransport {
     await transport.release()
     try await waitForConnection { !connection.busy }
     let old = try #require(connection.browserAttempt)
-    #expect(!connection.accepts(.init(state: "wrong", token: "secret")))
+    #expect(!connection.accepts(.init(state: "wrong", outcome: .code("secret"))))
     connection.requestExternalSignIn(reportError: { _ in })
-    #expect(!connection.accepts(.init(state: old.state, token: "secret")))
+    #expect(!connection.accepts(.init(state: old.state, outcome: .code("secret"))))
     try await waitForConnection { await transport.authRequests == 2 }
     await transport.release()
     try await waitForConnection { !connection.busy }
     let attempt = try #require(connection.browserAttempt)
-    let callback = BrowserSignIn.Callback(state: attempt.state, token: "secret")
+    let callback = BrowserSignIn.Callback(state: attempt.state, outcome: .code("secret"))
     #expect(connection.completeBrowserSignIn(callback, reportError: { _ in }))
     #expect(!connection.completeBrowserSignIn(callback, reportError: { _ in }))
     #expect(connection.browserAttempt == nil)
@@ -189,25 +193,23 @@ private actor ConnectionTransport: ChatTransport {
     try await waitForConnection { !connection.busy }
 }
 
-@MainActor @Test func rejectedNativeRedirectFallsBackToCodeProposal() async throws {
-    let transport = ConnectionTransport(rejectRedirect: true)
+@MainActor @Test func declinedBrowserSignInEndsTheAttemptWithoutRedeeming() async throws {
+    let transport = ConnectionTransport()
     let session = ApronSession(transportFactory: { transport })
-    var opened = false
-    let connection = ServerConnection(makeSession: { _, _ in session }, openURL: { _ in opened = true; return true })
+    let connection = ServerConnection(makeSession: { _, _ in session }, openURL: { _ in true })
     defer { connection.stop() }
     connection.connect(url: URL(string: "wss://example.com/")!, token: nil, seed: nil,
                        pageLimit: 5, available: { true }, receive: { _ in })
     try await waitForConnection { await session.snapshot().phase == .signIn }
-    var error: String?
-    connection.requestExternalSignIn(reportError: { error = $0 })
-    try await waitForConnection { await transport.authRequests == 2 }
+    connection.requestExternalSignIn(reportError: { _ in })
+    try await waitForConnection { await transport.authRequests == 1 }
     await transport.release()
     try await waitForConnection { !connection.busy }
-    let params = await transport.authParams
-    #expect(params[0].string("return_url") == "sidetable://signin")
-    #expect(params[0].string("state")?.isEmpty == false)
-    #expect(params[1]["return_url"] == nil && params[1]["state"] == nil)
-    #expect(opened && error == nil && !connection.awaitingBrowserReturn)
+    let attempt = try #require(connection.browserAttempt)
+    var error: String?
+    #expect(connection.completeBrowserSignIn(.init(state: attempt.state, outcome: .declined), reportError: { error = $0 }))
+    #expect(error == "Sign-in was declined on the website." && !connection.awaitingBrowserReturn)
+    #expect(await transport.authRequests == 1)
 }
 
 @MainActor @Test func browserReturnRoutesToOriginalServerAndNeverReviewsUnknownTokens() async throws {
@@ -226,19 +228,21 @@ private actor ConnectionTransport: ChatTransport {
     await transport.release()
     try await waitForConnection { !connection.busy }
     let attempt = try #require(connection.browserAttempt)
-    let callback = URL(string: "sidetable://signin#state=\(attempt.state)&token=private-token&server=wss://attacker.example/")!
+    let callback = URL(string: "chat.sidetable.mac:/signed-in?state=\(attempt.state)&code=private-code&iss=https://attacker.example")!
     model.receiveLink(callback)
     #expect(model.selectedServer == server.id)
     #expect(!model.showOpenLink && model.openLinkText.isEmpty)
     try await waitForConnection { await transport.authRequests == 2 }
     let approval = try #require(await transport.authParams.last)
-    #expect(approval.string("scheme") == "external" && approval.string("token") == "private-token")
+    #expect(approval.string("scheme") == "external" && approval.string("code") == "private-code")
+    #expect(approval.string("code_verifier") == attempt.pkce.verifier && approval["token"] == nil)
+    #expect(approval.string("redirect_uri") == "chat.sidetable.mac:/signed-in" && approval.string("client_id") == "chat.sidetable.mac")
     #expect(!model.servers.contains { $0.profile.address.contains("attacker") })
     await transport.release()
     try await waitForConnection { !connection.busy }
     #expect(await session.snapshot().you.string("user_id") == "ada")
     model.receiveLink(callback)
-    #expect(model.globalError != nil && model.globalError?.contains("private-token") == false)
+    #expect(model.globalError != nil && model.globalError?.contains("private-code") == false)
     #expect(!model.showOpenLink && model.openLinkText.isEmpty)
     #expect(await transport.authRequests == 2)
 }

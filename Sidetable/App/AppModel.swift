@@ -682,8 +682,8 @@ final class AppModel {
     func requestEmail(_ email: String, server: ServerModel) {
         server.connection.requestEmail(email, reportError: { [weak server] in server?.error = $0 })
     }
-    func requestExternalSignIn(server: ServerModel, useRedirect: Bool = true) {
-        server.connection.requestExternalSignIn(useRedirect: useRedirect, reportError: { [weak server] in server?.error = $0 })
+    func requestExternalSignIn(server: ServerModel) {
+        server.connection.requestExternalSignIn(reportError: { [weak server] in server?.error = $0 })
     }
     func signOut(_ server: ServerModel) {
         guard !preview else { return }

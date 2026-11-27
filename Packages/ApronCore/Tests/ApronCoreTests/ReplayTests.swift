@@ -189,8 +189,31 @@ func historyRoomRecordsCannotReplaceDeliveryState(version: String) {
     #expect(MessageMentions.userIDs(in: "x@&ops @&op @&unknown", version: 10, members: members).isEmpty)
     #expect(MessageMentions.userIDs(in: "@&ops", version: 9, members: members).isEmpty)
     #expect(MessageMentions.userIDs(in: "@&ops", version: 10).isEmpty)
-    #expect(!ExternalSignIn.supports(.number(8)))
+    #expect(!ExternalSignIn.supports(.number(9)))
     #expect(ExternalSignIn.supports(.number(11)))
+}
+
+@Test func externalSignInBuildsAnOAuthRequestForTheConnectedServer() throws {
+    for (address, origin) in [("wss://chat.example/ws", "https://chat.example"), ("wss://Chat.Example:443/", "https://chat.example"),
+                              ("wss://chat.example:8443/a?b", "https://chat.example:8443"), ("ws://127.0.0.1:8080/", "http://127.0.0.1:8080"),
+                              ("ws://[::1]:9/", "http://[::1]:9")] {
+        #expect(ExternalSignIn.origin(of: URL(string: address)!) == origin)
+    }
+    #expect(ExternalSignIn.origin(of: URL(string: "https://chat.example/")!) == nil)
+    // RFC 7636 appendix B.
+    #expect(ExternalSignIn.PKCE(verifier: "dBjftJeZ4CVP-mB92K27uhbUJU1p1r_wW1gFWFOEjXk").challenge == "E9Melhoa2OwvFrEMTJguCHaoeK1t8URWbuGJSstw-cM")
+    let random = ExternalSignIn.PKCE.random()
+    #expect(random.verifier.count == 43 && random != ExternalSignIn.PKCE.random())
+    let page = URL(string: "https://chat.example/oauth/authorize?provider=git%2Bhub&state=server&scope=a+b")!
+    let pkce = ExternalSignIn.PKCE(verifier: "dBjftJeZ4CVP-mB92K27uhbUJU1p1r_wW1gFWFOEjXk")
+    let url = try #require(ExternalSignIn.authorizationURL(page, clientID: "chat.sidetable.mac", redirectURI: "chat.sidetable.mac:/signed-in",
+                                                           pkce: pkce, state: "s1", resource: "https://chat.example"))
+    #expect(url.absoluteString == "https://chat.example/oauth/authorize?provider=git%2Bhub&scope=a+b&response_type=code"
+        + "&client_id=chat.sidetable.mac&redirect_uri=chat.sidetable.mac%3A%2Fsigned-in&code_challenge=E9Melhoa2OwvFrEMTJguCHaoeK1t8URWbuGJSstw-cM"
+        + "&code_challenge_method=S256&state=s1&resource=https%3A%2F%2Fchat.example")
+    let begin = try ExternalSignIn.Begin(["external": .object(["url": .string("https://chat.example/a")])])
+    #expect(begin.url.absoluteString == "https://chat.example/a" && begin.issuer == nil)
+    #expect(throws: ClientError.self) { try ExternalSignIn.Begin(["url": .string("https://chat.example/a")]) }
 }
 
 @Test func completedAppendSnapshotReplacesLiveEmbed() {

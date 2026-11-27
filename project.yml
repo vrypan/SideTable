@@ -63,6 +63,9 @@ targets:
           - CFBundleURLName: chat.sidetable.mac.apron
             CFBundleTypeRole: Viewer
             CFBundleURLSchemes: [sidetable, apron]
+          - CFBundleURLName: chat.sidetable.mac.signin
+            CFBundleTypeRole: Viewer
+            CFBundleURLSchemes: [chat.sidetable.mac]
         LSApplicationCategoryType: public.app-category.social-networking
         NSHumanReadableCopyright: SideTable contributors
         NSAppTransportSecurity:

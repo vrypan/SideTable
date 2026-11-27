@@ -14,6 +14,8 @@ final class ServerConnection {
     var awaitingBrowserReturn: Bool { browserAttempt != nil }
     @ObservationIgnored private var listener: Task<Void, Never>?
     @ObservationIgnored private var authenticationOperation = UUID()
+    /// The address this connection was made to: the source of `resource`.
+    @ObservationIgnored private var address: URL?
     private let makeSession: (URL, String?) -> ApronSession
     private let openURL: (URL) -> Bool
 
@@ -37,6 +39,7 @@ final class ServerConnection {
         listener?.cancel()
         let session = makeSession(url, token)
         self.session = session
+        address = url
         listener = Task { [weak self] in
             await old?.stop()
             guard !Task.isCancelled else { await session.stop(); return }
@@ -78,25 +81,20 @@ final class ServerConnection {
         }
     }
 
-    func requestExternalSignIn(useRedirect: Bool = true, reportError: @escaping (String?) -> Void) {
+    /// Begins external sign-in and opens the page in the default browser,
+    /// never an embedded web view (§4.12.2).
+    func requestExternalSignIn(reportError: @escaping (String?) -> Void) {
         authenticate(reportError: reportError) { session, operation in
-            let attempt = useRedirect ? BrowserSignIn.Attempt() : nil
-            let url: URL
-            do {
-                url = try await session.requestExternalSignIn(
-                    returnURL: attempt == nil ? nil : BrowserSignIn.returnURL, state: attempt?.state)
-            } catch let error as RPCError where useRedirect && error.retryAfter == nil && [-32602, -32601, -32001].contains(error.code) {
-                // A server may support browser codes but not allow native return URLs.
-                guard self.authenticationOperation == operation else { return }
-                let codeURL = try await session.requestExternalSignIn()
-                guard self.authenticationOperation == operation, self.session === session else { return }
-                if !self.openURL(codeURL) {
-                    reportError("The sign-in page could not be opened. Check your default browser and try again.")
-                }
-                return
-            }
+            let begin = try await session.beginExternalSignIn()
             guard self.authenticationOperation == operation, self.session === session,
                   await session.snapshot().pendingSignIn == "external" else { return }
+            let attempt = BrowserSignIn.Attempt()
+            guard let address = self.address, let resource = ExternalSignIn.origin(of: address),
+                  let url = ExternalSignIn.authorizationURL(begin.url, clientID: BrowserSignIn.clientID,
+                                                            redirectURI: BrowserSignIn.redirectURI, pkce: attempt.pkce,
+                                                            state: attempt.state, resource: resource) else {
+                throw ClientError.invalidSignInProposal
+            }
             self.browserAttempt = attempt
             if !self.openURL(url) {
                 self.browserAttempt = nil
@@ -105,17 +103,35 @@ final class ServerConnection {
         }
     }
 
+    func cancelBrowserSignIn() {
+        guard !busy else { return }
+        browserAttempt = nil
+    }
+
     func accepts(_ callback: BrowserSignIn.Callback) -> Bool {
         !busy && session != nil && browserAttempt?.matches(callback) == true
     }
 
+    /// Redeems the code on this connection, once (§4.12.2).
     @discardableResult
     func completeBrowserSignIn(_ callback: BrowserSignIn.Callback, reportError: @escaping (String?) -> Void) -> Bool {
-        guard accepts(callback) else { return false }
-        // authenticate consumes the state synchronously, before any suspension.
-        authenticate(reportError: reportError) { session, _ in
-            guard await session.snapshot().you.isEmpty else { return }
-            try await session.authenticate(scheme: "external", fields: ["token": .string(callback.token)])
+        guard accepts(callback), let attempt = browserAttempt else { return false }
+        switch callback.outcome {
+        case .declined:
+            browserAttempt = nil
+            reportError("Sign-in was declined on the website.")
+        case .failed(let code):
+            browserAttempt = nil
+            reportError("The sign-in page reported an error (\(code)). Open the sign-in page to try again.")
+        case .code(let code):
+            // authenticate consumes the attempt synchronously, before any suspension.
+            authenticate(reportError: reportError) { session, _ in
+                guard await session.snapshot().you.isEmpty else { return }
+                try await session.authenticate(scheme: "external", fields: [
+                    "code": .string(code), "code_verifier": .string(attempt.pkce.verifier),
+                    "redirect_uri": .string(BrowserSignIn.redirectURI), "client_id": .string(BrowserSignIn.clientID)
+                ])
+            }
         }
         return true
     }

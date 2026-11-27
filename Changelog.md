@@ -2,6 +2,10 @@
 
 ## Unreleased
 
+### Changed
+
+- Browser sign-in uses the v10 OAuth 2.1 flow with PKCE, which current servers require. The sign-in page returns to SideTable with a single-use code that also works after a reconnect. The code-entry fallback is gone, and browser sign-in is offered only on v10 servers.
+
 ### Fixed
 
 - Clear a room's title when it is emptied in Edit Room. Servers now keep fields that an edit leaves out, so the title is sent empty instead of omitted.
