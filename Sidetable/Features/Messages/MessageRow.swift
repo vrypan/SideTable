@@ -46,6 +46,7 @@ struct MessageRowPresentation: Equatable {
             let key = RecordKey(id, user)
             value.store.reactions[key] = source.store.reactions[key]
         }
+        value.store.reactionFirstSeen[id] = source.store.reactionFirstSeen[id]
         let text = message.object("body").string("text") ?? ""
         let embeds = message.object("body").objects("embeds")
         let discovered = ApronLinkDiscovery.shared.missingEmbeds(in: text,
@@ -253,7 +254,7 @@ private struct MessageRowContent: View, @MainActor Equatable {
                     let reactions = presentation.snapshot.store.reactionSummary(id)
                     if !reactions.isEmpty {
                         HStack(spacing: 5) {
-                            ForEach(reactions.keys.sorted(), id: \.self) { emoji in
+                            ForEach(presentation.snapshot.store.reactionOrder(id), id: \.self) { emoji in
                                 Button {
                                     if canWrite && presentation.snapshot.supports("reactions") { model.react(emoji, message: message, server: server) }
                                 } label: {

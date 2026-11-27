@@ -32,6 +32,12 @@ public struct Notice: Equatable, Sendable, Identifiable {
     public init(record: JSONObject, after: UInt64? = nil) { self.record = record; self.after = after }
 }
 
+public struct ReactionPosition: Sendable, Equatable, Comparable {
+    public let logID: UInt64
+    public let index: Int
+    public static func < (a: Self, b: Self) -> Bool { (a.logID, a.index) < (b.logID, b.index) }
+}
+
 public struct RecordStore: Sendable, Equatable {
     private var messageRecords: [String: JSONObject] = [:]
     private var messageIDsByRoom: [String: Set<String>] = [:]
@@ -70,6 +76,9 @@ public struct RecordStore: Sendable, Equatable {
     private static let messageKeys: Set<String> = ["message_id", "log_id", "room_id", "from", "body", "reply_to", "deleted", "ext"]
     private static let roomKeys: Set<String> = ["room_id", "log_id", "parent_room_id", "private", "title", "description", "ext"]
     private var reactionSummaries = StoreDerivedCache<[String: [String: [String]]]>()
+    /// Where each reaction key first appeared on a message (§4.7). Kept when
+    /// users later remove the key, so a key never moves once shown.
+    public var reactionFirstSeen: [String: [String: ReactionPosition]] = [:]
     public init() {}
 
     public static func == (lhs: Self, rhs: Self) -> Bool {
@@ -183,8 +192,14 @@ public struct RecordStore: Sendable, Equatable {
             guard let user = entry.object("from").string("user_id") else { continue }
             let key = RecordKey(message, user)
             guard version > (reactions[key]?.logID("log_id") ?? 0) else { continue }
+            for (index, emoji) in entry.strings("emojis").map(ReactionEntry.key).enumerated() {
+                let position = ReactionPosition(logID: version, index: index)
+                if reactionFirstSeen[message]?[emoji].map({ $0 <= position }) != true {
+                    reactionFirstSeen[message, default: [:]][emoji] = position
+                }
+            }
             reactions[key] = ["log_id": raw["log_id"]!, "from": .object(entry.object("from")),
-                              "emojis": .array(Set(entry.strings("emojis")).sorted().map(JSONValue.string)),
+                              "emojis": .array(Self.firstOccurrences(entry.strings("emojis")).map(JSONValue.string)),
                               "room_id": raw["room_id"] ?? .null]
         }
     }
@@ -261,6 +276,23 @@ public struct RecordStore: Sendable, Equatable {
             return grouped.mapValues { $0.mapValues { $0.sorted() } }
         }[message] ?? [:]
     }
+    /// Reaction keys in the order in which they first appeared on the message
+    /// (§4.7). Keys without a recorded position, such as from a copied store,
+    /// come last, by key.
+    public func reactionOrder(_ message: String) -> [String] {
+        let seen = reactionFirstSeen[message] ?? [:]
+        let unknown = ReactionPosition(logID: .max, index: .max)
+        return reactionSummary(message).keys.sorted { a, b in
+            let pa = seen[a] ?? unknown, pb = seen[b] ?? unknown
+            return pa == pb ? a < b : pa < pb
+        }
+    }
+
+    static func firstOccurrences(_ values: [String]) -> [String] {
+        var seen = Set<String>()
+        return values.filter { seen.insert($0).inserted }
+    }
+
     public mutating func clearRoom(_ room: String) {
         let ids = messageIDsByRoom.removeValue(forKey: room) ?? []
         for id in ids { messageRecords[id] = nil }
@@ -269,6 +301,7 @@ public struct RecordStore: Sendable, Equatable {
         }
         timelines[room] = nil
         reactions = reactions.filter { !ids.contains($0.key.first) && $0.value.string("room_id") != room }
+        reactionFirstSeen = reactionFirstSeen.filter { message, _ in reactions.keys.contains { $0.first == message } }
         memberships = memberships.filter { $0.key.first != room }
         members[room] = nil
         memberObjects = memberObjects.filter { $0.key.first != room }

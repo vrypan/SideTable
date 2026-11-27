@@ -169,3 +169,25 @@ import Testing
     state.phase = .disconnected
     #expect(state.readers(of: message, account: "alice").isEmpty)
 }
+
+@Test func reactionsKeepTheOrderInWhichTheyFirstAppeared() {
+    var store = RecordStore()
+    func react(_ user: String, _ logID: String, _ emojis: [String]) {
+        store.apply(WireFrame(method: "reactions", params: ["log_id": .string(logID), "message_id": .string("1"), "room_id": .string("r"),
+            "reactions": .array([.object(["from": .object(["user_id": .string(user)]), "emojis": .array(emojis.map(JSONValue.string))])])]))
+    }
+    react("ada", "100", ["🎉", "👍", "🎉"])
+    react("bob", "101", ["❤️", "👍"])
+    react("cy", "102", [":party:"])
+    #expect(store.reactionOrder("1") == ["🎉", "👍", "❤", ":party:"])
+    #expect(store.reactions[RecordKey("1", "ada")]?.strings("emojis") == ["🎉", "👍"])
+    // Removing and re-adding keys never moves them; older history fills in earlier positions.
+    react("ada", "103", ["🎉"])
+    react("bob", "104", ["❤️"])
+    #expect(store.reactionOrder("1") == ["🎉", "❤", ":party:"])
+    react("bob", "105", ["👍", "❤️"])
+    #expect(store.reactionOrder("1") == ["🎉", "👍", "❤", ":party:"])
+    react("dee", "99", [":party:"])
+    #expect(store.reactionOrder("1") == [":party:", "🎉", "👍", "❤"])
+    #expect(Set(store.reactionOrder("1")) == Set(store.reactionSummary("1").keys))
+}
