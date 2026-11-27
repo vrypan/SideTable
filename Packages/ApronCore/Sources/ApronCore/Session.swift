@@ -279,9 +279,9 @@ public actor ApronSession {
         if state.phase == .signIn, !authenticatedConnection, !state.server.isEmpty {
             // Servers may close sockets that stay unauthenticated. Keep the sign-in
             // screen without reconnecting or reporting an error. A pending email code
-            // was tied to this socket, so say that it needs to be requested again; an
-            // external sign-in's code works on any connection (§4.12.2).
-            let codePending = state.pendingSignIn != nil && state.pendingSignIn != "external"
+            // was tied to this socket, so say that it needs to be requested again; a
+            // sign-in page's code works on any connection (§4.10.1, §4.12.2).
+            let codePending = state.pendingSignIn == "email"
             let old = invalidateConnection()
             signInIdle = true
             state.error = codePending ? "The connection closed before the code was used. Request a new code." : nil
@@ -604,11 +604,19 @@ public actor ApronSession {
         try ExternalSignIn.Begin(try await proposeSignIn(scheme: "external", fields: [:]))
     }
 
+    /// Begins a passkey ceremony and returns its passkey page (§4.10.1). This
+    /// client cannot use a server's RP ID, so it never runs the ceremony
+    /// itself. Returns nil when the server offers no page.
+    public func beginPasskeyPage(action: PasskeyAction) async throws -> ExternalSignIn.Begin? {
+        let result = try await proposeSignIn(scheme: "webauthn", fields: ["action": .string(action.rawValue), "step": .string("begin")])
+        return result["external"] == nil ? nil : try ExternalSignIn.Begin(result)
+    }
+
     private func proposeSignIn(scheme: String, fields: JSONObject) async throws -> JSONObject {
         try await resumeSignIn()
         guard !stopped, connectionAvailable, !authenticatedConnection, state.phase == .signIn,
               state.server.strings("auth").contains(scheme) || state.server.strings("signup").contains(scheme),
-              scheme != "external" || ExternalSignIn.supports(state.server["apron"]) else { throw ClientError.notReady }
+              !["external", "webauthn"].contains(scheme) || ExternalSignIn.supports(state.server["apron"]) else { throw ClientError.notReady }
         let epoch = generation
         state.phase = .authenticating; state.pendingSignIn = nil; publish()
         var params = fields
@@ -617,7 +625,10 @@ public actor ApronSession {
             let result = try await request("auth", params: params)
             guard epoch == generation else { throw ClientError.disconnected }
             if scheme == "external" { _ = try ExternalSignIn.Begin(result) }
-            state.pendingSignIn = scheme; state.phase = .signIn; publish()
+            // A passkey begin without a page leaves nothing this client can finish.
+            let pending = scheme != "webauthn" || result["external"] != nil
+            if scheme == "webauthn", pending { _ = try ExternalSignIn.Begin(result) }
+            state.pendingSignIn = pending ? scheme : nil; state.phase = .signIn; publish()
             return result
         } catch {
             if epoch == generation { state.phase = .signIn; publish() }

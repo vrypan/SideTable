@@ -2,6 +2,10 @@
 
 ## Unreleased
 
+### Added
+
+- Sign in, or create an account, with a passkey on servers that offer a passkey page. The passkey runs in your browser on the server's own page, and the page returns to SideTable with a single-use code.
+
 ### Changed
 
 - Browser sign-in uses the v10 OAuth 2.1 flow with PKCE, which current servers require. The sign-in page returns to SideTable with a single-use code that also works after a reconnect. The code-entry fallback is gone, and browser sign-in is offered only on v10 servers.

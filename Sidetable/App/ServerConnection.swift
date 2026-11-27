@@ -84,13 +84,33 @@ final class ServerConnection {
     /// Begins external sign-in and opens the page in the default browser,
     /// never an embedded web view (§4.12.2).
     func requestExternalSignIn(reportError: @escaping (String?) -> Void) {
+        openSignInPage(.external, reportError: reportError) { try await $0.beginExternalSignIn() }
+    }
+
+    /// Opens the server's passkey page (§4.10.1), where the passkey ceremony
+    /// runs on the server's own domain.
+    func requestPasskeyPage(_ action: PasskeyAction, reportError: @escaping (String?) -> Void) {
+        openSignInPage(.passkey(action), reportError: reportError) { session in
+            guard let begin = try await session.beginPasskeyPage(action: action) else { throw PasskeyPageUnavailable() }
+            return begin
+        }
+    }
+
+    struct PasskeyPageUnavailable: LocalizedError {
+        var errorDescription: String? {
+            "This server offers no passkey page, so its passkeys work only in its own website or apps. Use another sign-in method."
+        }
+    }
+
+    private func openSignInPage(_ purpose: BrowserSignIn.Purpose, reportError: @escaping (String?) -> Void,
+                                begin: @escaping (ApronSession) async throws -> ExternalSignIn.Begin) {
         authenticate(reportError: reportError) { session, operation in
-            let begin = try await session.beginExternalSignIn()
+            let page = try await begin(session)
             guard self.authenticationOperation == operation, self.session === session,
-                  await session.snapshot().pendingSignIn == "external" else { return }
-            let attempt = BrowserSignIn.Attempt()
+                  await session.snapshot().pendingSignIn != nil else { return }
+            let attempt = BrowserSignIn.Attempt(purpose: purpose)
             guard let address = self.address, let resource = ExternalSignIn.origin(of: address),
-                  let url = ExternalSignIn.authorizationURL(begin.url, clientID: BrowserSignIn.clientID,
+                  let url = ExternalSignIn.authorizationURL(page.url, clientID: BrowserSignIn.clientID,
                                                             redirectURI: BrowserSignIn.redirectURI, pkce: attempt.pkce,
                                                             state: attempt.state, resource: resource) else {
                 throw ClientError.invalidSignInProposal
@@ -125,12 +145,10 @@ final class ServerConnection {
             reportError("The sign-in page reported an error (\(code)). Open the sign-in page to try again.")
         case .code(let code):
             // authenticate consumes the attempt synchronously, before any suspension.
+            let redemption = attempt.redemption(code: code)
             authenticate(reportError: reportError) { session, _ in
                 guard await session.snapshot().you.isEmpty else { return }
-                try await session.authenticate(scheme: "external", fields: [
-                    "code": .string(code), "code_verifier": .string(attempt.pkce.verifier),
-                    "redirect_uri": .string(BrowserSignIn.redirectURI), "client_id": .string(BrowserSignIn.clientID)
-                ])
+                try await session.authenticate(scheme: redemption.scheme, fields: redemption.fields)
             }
         }
         return true

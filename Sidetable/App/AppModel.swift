@@ -685,6 +685,9 @@ final class AppModel {
     func requestExternalSignIn(server: ServerModel) {
         server.connection.requestExternalSignIn(reportError: { [weak server] in server?.error = $0 })
     }
+    func requestPasskeyPage(server: ServerModel, action: PasskeyAction) {
+        server.connection.requestPasskeyPage(action, reportError: { [weak server] in server?.error = $0 })
+    }
     func signOut(_ server: ServerModel) {
         guard !preview else { return }
         workspace.cancelLocationRestoration(server: server.id)

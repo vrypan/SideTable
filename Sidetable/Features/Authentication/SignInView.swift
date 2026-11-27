@@ -58,6 +58,21 @@ struct SignInView: View {
                         }.padding(8).frame(maxWidth: .infinity, alignment: .leading)
                     }
                 }
+                if passkeys {
+                    GroupBox("Sign in with a passkey") {
+                        VStack(alignment: .leading, spacing: 10) {
+                            Text("Use a passkey on the server’s passkey page in your browser, then allow it to return to SideTable.")
+                                .font(.caption).foregroundStyle(.secondary)
+                            HStack {
+                                Button("Sign In with a Passkey") { model.requestPasskeyPage(server: server, action: .login) }
+                                if signupSchemes.contains("webauthn") {
+                                    Button("Create an Account") { model.requestPasskeyPage(server: server, action: .register) }
+                                }
+                            }.disabled(server.connection.busy)
+                            if case .passkey = server.connection.browserAttempt?.purpose { waitingForBrowser }
+                        }.padding(8).frame(maxWidth: .infinity, alignment: .leading)
+                    }
+                }
                 if schemes.contains("external"), ExternalSignIn.supports(server.snapshot.server["apron"]) {
                     GroupBox("Sign in with your browser") {
                         VStack(alignment: .leading, spacing: 10) {
@@ -65,19 +80,13 @@ struct SignInView: View {
                                 .font(.caption).foregroundStyle(.secondary)
                             Button("Open Sign-in Page") { model.requestExternalSignIn(server: server) }
                                 .disabled(server.connection.busy)
-                            if server.connection.awaitingBrowserReturn {
-                                HStack {
-                                    Text("Waiting for your browser. Confirm there to return to SideTable.")
-                                        .font(.caption).foregroundStyle(.secondary)
-                                    Button("Cancel") { server.connection.cancelBrowserSignIn() }.buttonStyle(.link).font(.caption)
-                                }
-                            }
+                            if server.connection.browserAttempt?.purpose == .external { waitingForBrowser }
                         }.padding(8).frame(maxWidth: .infinity, alignment: .leading)
                     }
                 }
                 if schemes.contains("token") {
                     // Expand when a token is the only way to get a full account.
-                    let tokenOnly = !schemes.contains("email") && !(schemes.contains("external") && ExternalSignIn.supports(server.snapshot.server["apron"]))
+                    let tokenOnly = !schemes.contains("email") && !passkeys && !(schemes.contains("external") && ExternalSignIn.supports(server.snapshot.server["apron"]))
                     DisclosureGroup("Sign in with a token", isExpanded: Binding(get: { tokenExpanded ?? tokenOnly }, set: { tokenExpanded = $0 })) {
                         VStack(alignment: .leading, spacing: 10) {
                             if SignInToken.isPublicServer(server.profile.address) {
@@ -94,16 +103,28 @@ struct SignInView: View {
                         }.padding(.top, 8).frame(maxWidth: .infinity, alignment: .leading)
                     }
                 }
-                if schemes.contains("webauthn") {
-                    Label("Native passkeys are not available in this build. Browser sign-in can use a website passkey when the server offers it.", systemImage: "key")
-                        .font(.caption).foregroundStyle(.secondary)
-                }
-                if schemes.isDisjoint(with: ["guest", "email", "token"]) && !(schemes.contains("external") && ExternalSignIn.supports(server.snapshot.server["apron"])) {
+                if schemes.isDisjoint(with: ["guest", "email", "token"]) && !passkeys && !(schemes.contains("external") && ExternalSignIn.supports(server.snapshot.server["apron"])) {
                     Text("This server does not offer a sign-in method supported by this build.").foregroundStyle(.orange)
                 }
                 if server.busy { ProgressView().controlSize(.small) }
             }.disabled(server.busy).padding(36).frame(maxWidth: 520)
                 .frame(maxWidth: .infinity)
+        }
+    }
+    /// Passkeys run on the server's passkey page (§4.10.1), which arrived in v10.
+    private var passkeys: Bool {
+        server.snapshot.server.strings("auth").contains("webauthn") || signupSchemes.contains("webauthn")
+            ? ExternalSignIn.supports(server.snapshot.server["apron"]) : false
+    }
+    /// `server.signup` lists the schemes that create accounts; absent, the same as `auth` (§3.2).
+    private var signupSchemes: [String] {
+        server.snapshot.server["signup"] == nil ? server.snapshot.server.strings("auth") : server.snapshot.server.strings("signup")
+    }
+    private var waitingForBrowser: some View {
+        HStack {
+            Text("Waiting for your browser. Confirm there to return to SideTable.")
+                .font(.caption).foregroundStyle(.secondary)
+            Button("Cancel") { server.connection.cancelBrowserSignIn() }.buttonStyle(.link).font(.caption)
         }
     }
     private func signInWithToken() {

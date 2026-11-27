@@ -168,6 +168,10 @@ public enum ApronProtocol {
     }
 }
 
+/// A passkey ceremony's action (§4.10): `register` creates a passkey, and
+/// `login` signs in with one.
+public enum PasskeyAction: String, Sendable { case login, register }
+
 /// External sign-in (§4.12): the OAuth 2.1 authorization code grant with PKCE.
 public enum ExternalSignIn {
     /// The OAuth profile arrived in v10; v9 used proposals with `return_url`.

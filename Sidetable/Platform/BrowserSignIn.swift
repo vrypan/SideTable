@@ -9,13 +9,35 @@ enum BrowserSignIn {
     static let redirectURI = "chat.sidetable.mac:/signed-in"
     static let lifetime: TimeInterval = 10 * 60
 
+    /// What a sign-in page's code finishes: external sign-in (§4.12), or the
+    /// passkey ceremony that the page ran (§4.10.1).
+    enum Purpose: Equatable {
+        case external, passkey(PasskeyAction)
+    }
+
     /// One sign-in page that this app opened. The state and the PKCE verifier
     /// never leave the app except in the redemption on the server's connection.
     struct Attempt {
         let state = UUID().uuidString + UUID().uuidString
         let pkce = ExternalSignIn.PKCE.random()
+        let purpose: Purpose
         let expiresAt: Date
-        init(now: Date = Date()) { expiresAt = now.addingTimeInterval(BrowserSignIn.lifetime) }
+        init(purpose: Purpose = .external, now: Date = Date()) {
+            self.purpose = purpose
+            expiresAt = now.addingTimeInterval(BrowserSignIn.lifetime)
+        }
+
+        /// The redemption request's fields (§4.10.1, §4.12.2).
+        func redemption(code: String) -> (scheme: String, fields: JSONObject) {
+            var fields: JSONObject = ["code": .string(code), "code_verifier": .string(pkce.verifier),
+                                      "redirect_uri": .string(BrowserSignIn.redirectURI), "client_id": .string(BrowserSignIn.clientID)]
+            switch purpose {
+            case .external: return ("external", fields)
+            case .passkey(let action):
+                fields["action"] = .string(action.rawValue); fields["step"] = .string("finish")
+                return ("webauthn", fields)
+            }
+        }
         func matches(_ callback: Callback, now: Date = Date()) -> Bool {
             now < expiresAt && callback.state == state
         }

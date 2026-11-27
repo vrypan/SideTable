@@ -4,12 +4,14 @@ import ApronCore
 @testable import Sidetable
 
 private actor ConnectionTransport: ChatTransport {
-    private var frames = [WireFrame(method: "server", params: ["apron": .number(10), "auth": .array([.string("guest"), .string("email"), .string("external")])])]
+    private var frames = [WireFrame(method: "server", params: ["apron": .number(10), "auth": .array([.string("guest"), .string("email"), .string("external"), .string("webauthn")])])]
     private var receiver: CheckedContinuation<WireFrame, any Error>?
     private(set) var authRequests = 0
     private(set) var authParams: [JSONObject] = []
     private(set) var closed = false
     private var held: WireFrame?
+    private let passkeyPage: Bool
+    init(passkeyPage: Bool = true) { self.passkeyPage = passkeyPage }
 
     func send(_ frame: WireFrame) async throws {
         guard let id = frame.id else { return }
@@ -18,6 +20,12 @@ private actor ConnectionTransport: ChatTransport {
             authParams.append(frame.params ?? [:])
             if frame.params?["token"] != nil || frame.params?["code"] != nil {
                 held = WireFrame(id: id, result: ["you": .object(["user_id": .string("ada")]), "token": .string("saved-token")])
+                return
+            }
+            if frame.params?.string("scheme") == "webauthn" {
+                held = WireFrame(id: id, result: passkeyPage
+                    ? ["challenge_id": .string("c"), "external": .object(["url": .string("https://example.com/passkey?action=login")])]
+                    : ["challenge_id": .string("c"), "public_key": .object([:])])
                 return
             }
             held = WireFrame(id: id, result: ["external": .object(["url": .string("https://example.com/sign-in?provider=x")])])
@@ -245,4 +253,54 @@ private actor ConnectionTransport: ChatTransport {
     #expect(model.globalError != nil && model.globalError?.contains("private-code") == false)
     #expect(!model.showOpenLink && model.openLinkText.isEmpty)
     #expect(await transport.authRequests == 2)
+}
+
+@MainActor @Test func passkeyPageOpensWithPKCEAndFinishesTheCeremony() async throws {
+    let transport = ConnectionTransport()
+    let session = ApronSession(transportFactory: { transport })
+    var opened: [URL] = []
+    let connection = ServerConnection(makeSession: { _, _ in session }, openURL: { opened.append($0); return true })
+    defer { connection.stop() }
+    connection.connect(url: URL(string: "wss://example.com/ws")!, token: nil, seed: nil,
+                       pageLimit: 5, available: { true }, receive: { _ in })
+    try await waitForConnection { await session.snapshot().phase == .signIn }
+    connection.requestPasskeyPage(.register, reportError: { _ in })
+    try await waitForConnection { await transport.authRequests == 1 }
+    await transport.release()
+    try await waitForConnection { !connection.busy }
+    let begin = try #require(await transport.authParams.first)
+    #expect(begin.string("scheme") == "webauthn" && begin.string("action") == "register" && begin.string("step") == "begin")
+    let page = try #require(opened.first.flatMap { URLComponents(url: $0, resolvingAgainstBaseURL: false) })
+    let query = Dictionary(uniqueKeysWithValues: (page.queryItems ?? []).map { ($0.name, $0.value ?? "") })
+    #expect(page.path == "/passkey" && query["action"] == "login" && query["resource"] == "https://example.com")
+    #expect(query["code_challenge_method"] == "S256" && query["redirect_uri"] == "chat.sidetable.mac:/signed-in")
+    let attempt = try #require(connection.browserAttempt)
+    #expect(attempt.purpose == .passkey(.register))
+    #expect(connection.completeBrowserSignIn(.init(state: attempt.state, outcome: .code("page-code")), reportError: { _ in }))
+    try await waitForConnection { await transport.authRequests == 2 }
+    let finish = try #require(await transport.authParams.last)
+    #expect(finish.string("scheme") == "webauthn" && finish.string("action") == "register" && finish.string("step") == "finish")
+    #expect(finish.string("code") == "page-code" && finish.string("code_verifier") == attempt.pkce.verifier)
+    #expect(finish.string("client_id") == "chat.sidetable.mac" && finish["challenge_id"] == nil && finish["credential"] == nil)
+    await transport.release()
+    try await waitForConnection { !connection.busy }
+    #expect(await session.snapshot().you.string("user_id") == "ada")
+}
+
+@MainActor @Test func passkeyBeginWithoutAPageExplainsWhy() async throws {
+    let transport = ConnectionTransport(passkeyPage: false)
+    let session = ApronSession(transportFactory: { transport })
+    var opened = false
+    let connection = ServerConnection(makeSession: { _, _ in session }, openURL: { _ in opened = true; return true })
+    defer { connection.stop() }
+    connection.connect(url: URL(string: "wss://example.com/")!, token: nil, seed: nil,
+                       pageLimit: 5, available: { true }, receive: { _ in })
+    try await waitForConnection { await session.snapshot().phase == .signIn }
+    var error: String?
+    connection.requestPasskeyPage(.login, reportError: { error = $0 })
+    try await waitForConnection { await transport.authRequests == 1 }
+    await transport.release()
+    try await waitForConnection { !connection.busy }
+    #expect(!opened && !connection.awaitingBrowserReturn)
+    #expect(error == ServerConnection.PasskeyPageUnavailable().errorDescription)
 }

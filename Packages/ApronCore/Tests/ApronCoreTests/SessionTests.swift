@@ -1198,6 +1198,46 @@ private func liveRoom(_ id: String, parent: String? = nil) -> JSONValue {
     await session.stop()
 }
 
+@Test func passkeyPageBeginsAndRedeemsItsCode() async throws {
+    let socket = ScriptedTransport(version: 10, auth: ["webauthn", "token"], authResults: [
+        ["challenge_id": .string("ch_1"), "public_key": .object(["rpId": .string("chat.example")]),
+         "external": .object(["url": .string("https://chat.example/passkey?action=login")])],
+        ["you": .object(["user_id": .string("ada")]), "token": .string("resume")]
+    ])
+    let session = ApronSession(transportFactory: { socket })
+    await session.start(); try await waitUntil(session, .signIn)
+    let page = try await session.beginPasskeyPage(action: .login)
+    #expect(page?.url.absoluteString == "https://chat.example/passkey?action=login")
+    #expect(await session.snapshot().pendingSignIn == "webauthn")
+    let begin = try #require(await socket.sent.first { $0.method == "auth" }?.params)
+    #expect(begin.string("scheme") == "webauthn" && begin.string("action") == "login" && begin.string("step") == "begin")
+    try await session.authenticate(scheme: "webauthn", fields: ["action": .string("login"), "step": .string("finish"), "code": .string("Hk41")])
+    let signedIn = await session.snapshot()
+    #expect(signedIn.phase == .ready && signedIn.pendingSignIn == nil)
+    await session.stop()
+}
+
+@Test func passkeyBeginWithoutAPageLeavesNothingPending() async throws {
+    let socket = ScriptedTransport(version: 10, auth: ["webauthn"], authResults: [
+        ["challenge_id": .string("ch_1"), "public_key": .object(["rpId": .string("chat.example")])],
+        ["external": .object(["url": .string("javascript:alert(1)")])]
+    ])
+    let session = ApronSession(transportFactory: { socket })
+    await session.start(); try await waitUntil(session, .signIn)
+    #expect(try await session.beginPasskeyPage(action: .register) == nil)
+    let idle = await session.snapshot()
+    #expect(idle.pendingSignIn == nil && idle.phase == .signIn)
+    await #expect(throws: ClientError.self) { try await session.beginPasskeyPage(action: .login) }
+    #expect(await session.snapshot().pendingSignIn == nil)
+    await session.stop()
+    let old = ScriptedTransport(version: 9, auth: ["webauthn"])
+    let oldSession = ApronSession(transportFactory: { old })
+    await oldSession.start(); try await waitUntil(oldSession, .signIn)
+    await #expect(throws: ClientError.self) { try await oldSession.beginPasskeyPage(action: .login) }
+    #expect(await old.sent.isEmpty)
+    await oldSession.stop()
+}
+
 @Test func lostSocketDuringExternalSignInKeepsTheCodeUsable() async throws {
     let first = ScriptedTransport(version: 10, auth: ["external", "token"], authResults: [["external": .object(["url": .string("https://chat.example/login")])]])
     let second = ScriptedTransport(version: 10, auth: ["external", "token"])
