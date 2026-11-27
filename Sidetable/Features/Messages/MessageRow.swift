@@ -196,7 +196,7 @@ private struct MessageRowContent: View, @MainActor Equatable {
                 if let reply = message.object("reply_to").string("message_id") {
                     let original = presentation.snapshot.store.messages[reply]
                     Button { showOriginal(reply) } label: {
-                        Label(original?.object("body").string("text") ?? "Earlier message", systemImage: "arrowshape.turn.up.left")
+                        Label(Spoilers.preview(original) ?? "Earlier message", systemImage: "arrowshape.turn.up.left")
                             .lineLimit(1).contentShape(Rectangle())
                     }
                     .buttonStyle(.plain).font(.system(size: model.messageSize)).foregroundStyle(.secondary.opacity(0.8))

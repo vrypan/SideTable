@@ -397,7 +397,7 @@ struct ConversationView: View {
             if let reply = model.draft(server, room: room).replyTo {
                 HStack {
                     Image(systemName: "arrowshape.turn.up.left")
-                    Text(userText: "Replying to \(server.snapshot.store.messages[reply]?.object("body").string("text") ?? "message")").lineLimit(1)
+                    Text(userText: "Replying to \(Spoilers.preview(server.snapshot.store.messages[reply]) ?? "message")").lineLimit(1)
                     Spacer()
                     Button { var d = model.draft(server, room: room); d.replyTo = nil; model.setDraft(d, server: server, room: room) } label: { Image(systemName: "xmark") }.buttonStyle(.plain)
                 }.font(.caption).foregroundStyle(.secondary)

@@ -478,3 +478,34 @@ import ApronCore
     let style = try #require(native.attribute(.paragraphStyle, at: 0, effectiveRange: nil) as? NSParagraphStyle)
     #expect(style.alignment == .right)
 }
+
+@MainActor @Test func spoilersHideTheirTextUntilRevealed() {
+    let parsed = MessageMarkdown("The ||butler **did** it||, a || b, ||x||y, `||code||` and ||| not |||")
+    let block = parsed.blocks[0]
+    #expect(String(block.text.characters) == "The butler did it, a || b, xy, ||code|| and ||| not |||")
+    let marks = block.text.runs.compactMap { run in run[SpoilerAttribute.self].map { ($0.id, String(block.text[run.range].characters)) } }
+    #expect(marks.map(\.1) == ["butler ", "did", " it", "x"])
+    #expect(Set(marks.map(\.0)) == [0, 1])
+    // Spoilers end with their paragraph, and number across a message.
+    let two = MessageMarkdown("||open\n\nclose|| ||second||")
+    #expect(String(two.blocks[0].text.characters) == "||open")
+    #expect(two.blocks[1].text.runs.compactMap { $0[SpoilerAttribute.self]?.id } == [0])
+    let table = MessageMarkdown("| a |\n|---|\n| \\|\\|cell\\|\\| |\n")
+    #expect(table.blocks.first?.table?.rows.last?.first?.runs.contains { $0[SpoilerAttribute.self] != nil } == true)
+    // Revealed spoilers render as text; hidden ones as a bar of the same width.
+    let style = MessageTextStyle(size: 13, semibold: false, code: false, lineSpacing: 3)
+    let hidden = style.attributed(block.text)
+    #expect(!hidden.string.contains("butler") && hidden.string.hasPrefix("The \u{2007}"))
+    let shown = style.attributed(Spoilers.revealing([0], in: block.text))
+    #expect(shown.string.contains("butler did it") && !shown.string.contains("x"))
+    #expect(Spoilers.redacted("Ask ||who|| about `x`") == "Ask [spoiler] about `x`")
+    #expect(Spoilers.preview(["body": .object(["text": .string("||a||"), "format": .string("plain")])]) == "||a||")
+    #expect(Spoilers.preview(["body": .object(["text": .string("||a||"), "format": .string("markdown")])]) == "[spoiler]")
+}
+
+@Test func bareApronLinksBecomeLinksWithoutTrailingPunctuation() {
+    let room = "apron:?room=general&message=100"
+    let other = "apron:?server=wss://chat.example/&room=general"
+    let text = MessageTextDisplay.attributed("See \(room). Or (\(other)), not apron:?server=ws://remote.example/&room=x or apron:?server=wss://chat.example/&token=t")
+    #expect(text.runs.compactMap(\.link).map(\.absoluteString) == [room, other])
+}

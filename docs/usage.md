@@ -160,7 +160,7 @@ Room mutes still allow notifications for explicit mentions of you, including in 
 
 ## Markdown messages
 
-Messages support headings, emphasis, strikethrough, links, images, nested lists, blockquotes, code blocks, task lists, and tables. Tables preserve column alignment and inline formatting; wide tables scroll horizontally. Images inside table cells use the same media-loading consent as other Markdown images. Raw HTML remains literal text, and links retain SideTable’s existing destination restrictions.
+Messages support headings, emphasis, strikethrough, links, images, nested lists, blockquotes, code blocks, task lists, and tables. Tables preserve column alignment and inline formatting; wide tables scroll horizontally. Images inside table cells use the same media-loading consent as other Markdown images. Raw HTML remains literal text, and links retain SideTable’s existing destination restrictions. Following `ext:markdown`, `||text||` is a spoiler: it shows as a bar until you click it, and previews such as reply quotes and thread summaries show `[spoiler]` in its place. Bare `apron:?` links become links, without trailing punctuation; links with unsafe servers or tokens stay text.
 
 Task items written as `- [ ]` and `- [x]` display unchecked and checked boxes. Click a box to save a normal message edit when you have editing permission, including permission granted through shared editing. Boxes are read-only in cached messages, streaming messages, or when editing is unavailable. If the message changes before your edit is submitted, SideTable rejects the stale edit rather than overwriting it.
 

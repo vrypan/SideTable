@@ -15,10 +15,10 @@ struct SidebarThread: Identifiable {
             let messages = store.timeline(id)
             let activity = max(room.logID("latest_log_id") ?? 0, room.logID("log_id") ?? 0,
                                messages.map { $0.logID("log_id") ?? 0 }.max() ?? 0)
-            var summary = excerpt(room.string("description") ?? "")
+            var summary = excerpt(Spoilers.redacted(room.string("description") ?? ""))
             if summary.isEmpty, let message = messages.last(where: { !$0.bool("deleted") }) {
                 let body = message.object("body")
-                let text = excerpt(body.string("text") ?? "")
+                let text = excerpt(Spoilers.preview(message) ?? "")
                 let content = text.isEmpty && !body.objects("embeds").isEmpty ? "Attachment" : text
                 if !content.isEmpty { summary = store.displayName(message.object("from")) + ": " + content }
             }

@@ -157,6 +157,7 @@ final class CodeBlockScrollView: NSScrollView {
         view.actions = []; view.menuVisibility = { _ in }; view.openLink = { _ in }
         view.preparedText = nil
         view.source = nil; view.style = nil; view.emojis = [:]; view.emojiKeys = nil
+        view.original = nil; view.revealedSpoilers = []
         view.setSelectedRange(NSRange(location: 0, length: 0))
         view.textStorage?.setAttributedString(NSAttributedString())
         view.setAccessibilityIdentifier(nil)
@@ -167,6 +168,8 @@ final class CodeBlockScrollView: NSScrollView {
 extension NSAttributedString.Key {
     /// Marks inline code, whose padded background `InlineCodeLayoutManager` draws.
     static let inlineCode = NSAttributedString.Key("SideTableInlineCode")
+    /// The id of a hidden spoiler, which a click reveals.
+    static let spoiler = NSAttributedString.Key("SideTableSpoiler")
 }
 
 struct MessageTextStyle: Hashable {
@@ -244,6 +247,18 @@ struct MessageTextStyle: Hashable {
             // Inline code stands out from prose; code blocks draw their own background.
             if inlineCode { attributes[.inlineCode] = true }
             let value = String(source[run.range].characters)
+            if let spoiler = run[SpoilerAttribute.self], !spoiler.revealed {
+                // A bar of the same words' width: figure spaces keep the text out of
+                // selection, copy and accessibility, and spaces still wrap.
+                attributes[.link] = nil; attributes[.strikethroughStyle] = nil; attributes[.inlineCode] = nil
+                attributes[.backgroundColor] = NSColor.tertiaryLabelColor
+                attributes[.spoiler] = spoiler.id
+                attributes[.cursor] = NSCursor.pointingHand
+                attributes[.toolTip] = "Spoiler: click to reveal"
+                let hidden = String(value.map { $0.isWhitespace ? $0 : "\u{2007}" })
+                result.append(NSAttributedString(string: hidden, attributes: attributes))
+                continue
+            }
             let identityLink = run.link?.scheme == "sidetable-mention" || RoomReferenceDisplay.isReference(run.link)
             let display = identityLink ? UserText.isolated(value) : UserText.clean(value)
             if !code && !inlineCode && !identityLink && !emojis.isEmpty {
@@ -354,6 +369,9 @@ final class MessageTextView: NSTextView, NSTextViewDelegate {
     var style: MessageTextStyle?
     var emojis: [String: CustomEmojiRender] = [:]
     var emojiKeys: Set<String>? = nil
+    /// The text as given, before revealed spoilers; reveals last while it stays.
+    var original: AttributedString?
+    var revealedSpoilers: Set<Int> = []
 
     fileprivate var preparedText: NativeTextLayoutCache.Entry?
     private let ownedTextStorage: NSTextStorage?
@@ -387,7 +405,9 @@ final class MessageTextView: NSTextView, NSTextViewDelegate {
         textContainer?.containerSize = CGSize(width: max(1, newSize.width), height: CGFloat.greatestFiniteMagnitude)
     }
 
-    func show(_ text: AttributedString, style: MessageTextStyle, emojis: [String: CustomEmojiRender] = [:], emojiKeys: Set<String>? = nil) {
+    func show(_ given: AttributedString, style: MessageTextStyle, emojis: [String: CustomEmojiRender] = [:], emojiKeys: Set<String>? = nil) {
+        if original != given { original = given; revealedSpoilers = [] }
+        let text = Spoilers.revealing(revealedSpoilers, in: given)
         let timing = RenderProfile.start()
         defer { RenderProfile.finish("textShow", timing) }
         guard source != text || self.style != style || self.emojis != emojis || self.emojiKeys != emojiKeys else { return }
@@ -456,7 +476,21 @@ final class MessageTextView: NSTextView, NSTextViewDelegate {
 
     override func mouseDown(with event: NSEvent) {
         if event.modifierFlags.contains(.control) { rightMouseDown(with: event) }
-        else { super.mouseDown(with: event) }
+        else if let id = spoiler(at: event), let original, let style {
+            revealedSpoilers.insert(id)
+            show(original, style: style, emojis: emojis, emojiKeys: emojiKeys)
+        } else { super.mouseDown(with: event) }
+    }
+
+    private func spoiler(at event: NSEvent) -> Int? {
+        guard let layoutManager, let textContainer, let textStorage, textStorage.length > 0 else { return nil }
+        let point = convert(event.locationInWindow, from: nil)
+        let local = NSPoint(x: point.x - textContainerOrigin.x, y: point.y - textContainerOrigin.y)
+        let glyph = layoutManager.glyphIndex(for: local, in: textContainer)
+        guard layoutManager.boundingRect(forGlyphRange: NSRange(location: glyph, length: 1), in: textContainer).contains(local) else { return nil }
+        let index = layoutManager.characterIndexForGlyph(at: glyph)
+        guard index < textStorage.length else { return nil }
+        return textStorage.attribute(.spoiler, at: index, effectiveRange: nil) as? Int
     }
 
     override func rightMouseDown(with event: NSEvent) {

@@ -13,6 +13,104 @@ struct MarkdownImageReference: Hashable, Sendable {
     let index: Int
 }
 
+/// `ext:markdown` spoiler text: hidden until the reader reveals it.
+struct SpoilerMark: Hashable, Sendable {
+    let id: Int
+    var revealed = false
+}
+
+enum SpoilerAttribute: AttributedStringKey {
+    typealias Value = SpoilerMark
+    static let name = "SideTableSpoiler"
+}
+
+/// `||text||` spoilers (`ext:markdown`). A run of exactly two bars opens or
+/// closes as `~~` does: it opens before non-whitespace and closes after
+/// non-whitespace, so `a || b` is no spoiler. Spoilers are inline and end
+/// with their block. Code is never a spoiler.
+enum Spoilers {
+    /// Pairs delimiter positions in `characters`; `excluded` marks code.
+    static func pairs(_ characters: [Character], excluded: (Int) -> Bool = { _ in false }) -> [(Int, Int)] {
+        var openers: [Int] = []
+        var result: [(Int, Int)] = []
+        var index = 0
+        while index < characters.count {
+            guard characters[index] == "|", !excluded(index) else { index += 1; continue }
+            var end = index
+            while end < characters.count, characters[end] == "|", !excluded(end) { end += 1 }
+            if end - index == 2 {
+                let before = index > 0 ? characters[index - 1] : nil
+                let after = end < characters.count ? characters[end] : nil
+                let canOpen = after.map { !$0.isWhitespace } ?? false
+                let canClose = before.map { !$0.isWhitespace } ?? false
+                if canClose, let opener = openers.popLast() { result.append((opener, index)) }
+                else if canOpen { openers.append(index) }
+            }
+            index = end
+        }
+        return result.sorted { $0.0 < $1.0 }
+    }
+
+    /// Removes the delimiters and marks each spoiler's text. `next` numbers
+    /// spoilers across one message, so a reveal names one spoiler.
+    static func mark(_ text: AttributedString, next: inout Int) -> AttributedString {
+        let indices = Array(text.characters.indices)
+        let characters = Array(text.characters)
+        guard characters.contains("|") else { return text }
+        var code: [Bool] = []
+        for run in text.runs {
+            code += repeatElement(run.inlinePresentationIntent?.contains(.code) == true, count: text[run.range].characters.count)
+        }
+        let found = pairs(characters) { $0 < code.count && code[$0] }.filter { $0.1 > $0.0 + 2 }
+        guard !found.isEmpty else { return text }
+        var result = text
+        // Mark first, then remove delimiters from the end so earlier indices stay valid.
+        var marks: [(Range<AttributedString.Index>, Int)] = []
+        for (open, close) in found {
+            marks.append((indices[open + 2]..<indices[close], next)); next += 1
+        }
+        for (range, id) in marks { result[range][SpoilerAttribute.self] = SpoilerMark(id: id) }
+        for (open, close) in found.reversed() {
+            result.removeSubrange(indices[close]..<text.characters.index(indices[close], offsetBy: 2))
+            result.removeSubrange(indices[open]..<text.characters.index(indices[open], offsetBy: 2))
+        }
+        return result
+    }
+
+    /// Marks the given spoilers as revealed.
+    static func revealing(_ ids: Set<Int>, in text: AttributedString) -> AttributedString {
+        guard !ids.isEmpty else { return text }
+        var result = text
+        for run in text.runs {
+            guard let mark = run[SpoilerAttribute.self], ids.contains(mark.id) else { continue }
+            result[run.range][SpoilerAttribute.self] = SpoilerMark(id: mark.id, revealed: true)
+        }
+        return result
+    }
+
+    /// A message's text for one-line previews: Markdown spoilers become placeholders.
+    static func preview(_ message: JSONObject?) -> String? {
+        let body = message?.object("body") ?? [:]
+        guard let text = body.string("text") else { return nil }
+        return body.string("format") == "markdown" ? redacted(text) : text
+    }
+
+    /// Plain text with a placeholder for each spoiler, for places that show
+    /// Markdown text without rendering it.
+    static func redacted(_ text: String) -> String {
+        let characters = Array(text)
+        let found = pairs(characters).filter { $0.1 > $0.0 + 2 }
+        guard !found.isEmpty else { return text }
+        var result = ""
+        var cursor = 0
+        for (open, close) in found {
+            result += String(characters[cursor..<open]) + "[spoiler]"
+            cursor = close + 2
+        }
+        return result + String(characters[cursor...])
+    }
+}
+
 enum MarkdownImageAttribute: AttributedStringKey {
     typealias Value = MarkdownImageReference
     static let name = "SideTableMarkdownImage"
@@ -199,13 +297,35 @@ enum RoomReferenceDisplay {
 /// Detect web links before mentions so URL paths and query strings remain intact.
 enum MessageTextDisplay {
     private static let detector = try! NSDataDetector(types: NSTextCheckingResult.CheckingType.link.rawValue)
+    /// Bare `apron:?` links (`ext:markdown`), without trailing punctuation.
+    private static let apronLink = try! NSRegularExpression(pattern: #"(?<![\p{L}\p{N}])apron:\?[^\s<>"`]+"#, options: .caseInsensitive)
+
+    static func links(in source: String) -> [(Range<String.Index>, URL)] {
+        let whole = NSRange(source.startIndex..., in: source)
+        var found: [(Range<String.Index>, URL)] = detector.matches(in: source, range: whole).compactMap { match in
+            guard let url = match.url, ["http", "https"].contains(url.scheme?.lowercased() ?? ""),
+                  MediaPolicy.safeLink(url), let range = Range(match.range, in: source) else { return nil }
+            return (range, url)
+        }
+        for match in apronLink.matches(in: source, range: whole) {
+            guard var range = Range(match.range, in: source) else { continue }
+            while range.upperBound > range.lowerBound, let last = source[range].last, ".,;:!?)]}'".contains(last) {
+                range = range.lowerBound..<source.index(before: range.upperBound)
+            }
+            // Room-only links resolve against the message's server when opened, so
+            // validate them against a stand-in server; unsafe links stay text.
+            guard let url = URL(string: String(source[range])),
+                  MessageNavigation.destination(url, relativeTo: "wss://server.invalid/") == .review,
+                  !found.contains(where: { $0.0.overlaps(range) }) else { continue }
+            found.append((range, url))
+        }
+        return found.sorted { $0.0.lowerBound < $1.0.lowerBound }
+    }
 
     static func attributed(_ source: String, names: [String: String] = [:], roomNames: [String: String] = [:]) -> AttributedString {
         var result = AttributedString()
         var cursor = source.startIndex
-        for match in detector.matches(in: source, range: NSRange(source.startIndex..., in: source)) {
-            guard let url = match.url, ["http", "https"].contains(url.scheme?.lowercased() ?? ""),
-                  MediaPolicy.safeLink(url), let range = Range(match.range, in: source) else { continue }
+        for (range, url) in links(in: source) {
             result += RoomReferenceDisplay.attributed(String(source[cursor..<range.lowerBound]), names: names, rooms: roomNames)
             var link = AttributedString(String(source[range]))
             link.link = url
@@ -257,6 +377,7 @@ struct MessageMarkdown {
         }
         var result: [MessageBlock] = []
         var imageIndex = 0
+        var spoilerIndex = 0
         func inline(_ node: any Markup, mentions: Bool = true) -> AttributedString {
             if let text = node as? Markdown.Text { return mentions ? MessageTextDisplay.attributed(text.string, names: mentionNames, roomNames: roomNames) : AttributedString(text.string) }
             if let code = node as? InlineCode {
@@ -288,7 +409,7 @@ struct MessageMarkdown {
                 result.append(MessageBlock(id: result.count, kind: kind, text: text, indent: indent, quote: quote, marker: marker))
             }
             func appendRich(_ kind: MessageBlock.Kind) {
-                let text = inline(node)
+                let text = Spoilers.mark(inline(node), next: &spoilerIndex)
                 var pending = AttributedString()
                 var first = true
                 func emit(_ kind: MessageBlock.Kind, _ value: AttributedString) {
@@ -316,7 +437,8 @@ struct MessageMarkdown {
             case is BlockQuote:
                 for child in node.children { visit(child, indent: indent, quote: true) }
             case let table as Markdown.Table:
-                let rows = [table.head.children.map { inline($0) }] + table.body.children.map { row in row.children.map { inline($0) } }
+                let rows = [table.head.children.map { Spoilers.mark(inline($0), next: &spoilerIndex) }]
+                    + table.body.children.map { row in row.children.map { Spoilers.mark(inline($0), next: &spoilerIndex) } }
                 let alignments: [MarkdownTable.Alignment] = table.columnAlignments.map {
                     switch $0 { case .center: return .center; case .right: return .right; default: return .left }
                 }
