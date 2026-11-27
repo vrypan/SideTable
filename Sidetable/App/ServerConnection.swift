@@ -83,8 +83,8 @@ final class ServerConnection {
 
     /// Begins external sign-in and opens the page in the default browser,
     /// never an embedded web view (§4.12.2).
-    func requestExternalSignIn(reportError: @escaping (String?) -> Void) {
-        openSignInPage(.external, reportError: reportError) { try await $0.beginExternalSignIn() }
+    func requestExternalSignIn(prefer: String? = nil, reportError: @escaping (String?) -> Void) {
+        openSignInPage(.external, reportError: reportError) { try await $0.beginExternalSignIn(prefer: prefer) }
     }
 
     /// Opens the server's passkey page (§4.10.1), where the passkey ceremony

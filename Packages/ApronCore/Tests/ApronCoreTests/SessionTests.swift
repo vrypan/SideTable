@@ -16,10 +16,12 @@ actor ScriptedTransport: ChatTransport {
     var holdClose = false
     var closing = false
     private var closeContinuation: CheckedContinuation<Void, Never>?
-    init(capabilities: [String] = [], pages: [JSONObject] = [], version: Double = 9, auth: [String] = ["guest"], authResults: [JSONObject] = []) {
+    init(capabilities: [String] = [], pages: [JSONObject] = [], version: Double = 9, auth: [String] = ["guest"], authResults: [JSONObject] = [],
+         serverFields: JSONObject = [:]) {
         self.authResults = authResults
         self.pages = pages
-        queued.append(WireFrame(method: "server", params: ["apron": .number(version), "auth": .array(auth.map(JSONValue.string)), "capabilities": .array(capabilities.map(JSONValue.string))]))
+        queued.append(WireFrame(method: "server", params: (["apron": .number(version), "auth": .array(auth.map(JSONValue.string)),
+            "capabilities": .array(capabilities.map(JSONValue.string))] as JSONObject).merging(serverFields) { $1 }))
     }
     func send(_ frame: WireFrame) async throws {
         sent.append(frame)
@@ -1195,6 +1197,21 @@ private func liveRoom(_ id: String, parent: String? = nil) -> JSONValue {
     #expect(await socket.sent.filter { $0.method == "history" }.count == 3)
     try await session.loadRoom("thread")
     #expect(await socket.sent.filter { $0.method == "history" }.count == 3)
+    await session.stop()
+}
+
+@Test func externalBeginSendsAPreferredOptionOnlyWhenListed() async throws {
+    let page: JSONObject = ["external": .object(["url": .string("https://chat.example/oauth/authorize?provider=github")])]
+    let socket = ScriptedTransport(capabilities: ["ext:auth_external"], version: 10, auth: ["external", "token"], authResults: [page, page],
+        serverFields: ["ext": .object(["auth_external": .object(["options": .array([
+            .object(["id": .string("sso"), "label": .string("Acme SSO")]), .object(["id": .string("github"), "label": .string("GitHub")])])])])])
+    let session = ApronSession(transportFactory: { socket })
+    await session.start(); try await waitUntil(session, .signIn)
+    _ = try await session.beginExternalSignIn(prefer: "github")
+    _ = try await session.beginExternalSignIn(prefer: "unknown")
+    let begins = await socket.sent.filter { $0.method == "auth" }.compactMap(\.params)
+    #expect(begins.first?.object("ext").object("auth_external").string("prefer") == "github")
+    #expect(begins.last?["ext"] == nil)
     await session.stop()
 }
 

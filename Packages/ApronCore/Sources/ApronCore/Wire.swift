@@ -168,6 +168,23 @@ public enum ApronProtocol {
     }
 }
 
+/// `server.labels` (§3.2): the server's short plain-text name for each scheme,
+/// such as "Acme SSO", which fits on one button.
+public enum SignInLabels {
+    public static func label(_ scheme: String, server: JSONObject) -> String? {
+        clean(server.object("labels").string(scheme))
+    }
+
+    /// Single-line, bounded text; nil when nothing is left.
+    static func clean(_ value: String?) -> String? {
+        guard let value else { return nil }
+        let line = value.unicodeScalars.map { CharacterSet.controlCharacters.contains($0) || CharacterSet.newlines.contains($0) ? " " : String($0) }.joined()
+            .split(separator: " ", omittingEmptySubsequences: true).joined(separator: " ")
+        guard !line.isEmpty else { return nil }
+        return line.count > 40 ? String(line.prefix(39)) + "…" : line
+    }
+}
+
 /// A passkey ceremony's action (§4.10): `register` creates a passkey, and
 /// `login` signs in with one.
 public enum PasskeyAction: String, Sendable { case login, register }
@@ -187,6 +204,27 @@ public enum ExternalSignIn {
               scheme == "https" || (scheme == "http" && ["localhost", "127.0.0.1", "[::1]", "::1"].contains(host.lowercased())),
               let url = parts.url else { throw ClientError.invalidSignInURL }
         return url
+    }
+
+    /// One way that external sign-in can go (`ext:auth_external`), such as "GitHub".
+    public struct Option: Sendable, Equatable, Identifiable {
+        public let id: String
+        public let label: String
+        public init(id: String, label: String) { self.id = id; self.label = label }
+    }
+
+    /// The options of `ext:auth_external`, while the server frame lists the
+    /// capability. Servers send two or more; fewer means one `external` choice.
+    /// Entries of the wrong type, or with an empty or over-long id, are skipped.
+    public static func options(_ server: JSONObject) -> [Option] {
+        guard server.strings("capabilities").contains("ext:auth_external") else { return [] }
+        var seen = Set<String>()
+        let options = (server.object("ext").object("auth_external")["options"]?.array ?? []).compactMap { value -> Option? in
+            guard let entry = value.object, let id = entry.string("id"), !id.isEmpty, id.utf8.count <= 64,
+                  let label = SignInLabels.clean(entry.string("label")), seen.insert(id).inserted else { return nil }
+            return Option(id: id, label: label)
+        }
+        return options.count >= 2 ? options : []
     }
 
     /// A begin result's `external`: the sign-in page, and its authorization server.

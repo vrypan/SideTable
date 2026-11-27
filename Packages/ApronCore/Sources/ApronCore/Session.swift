@@ -600,8 +600,14 @@ public actor ApronSession {
 
     /// Begins external sign-in (§4.12.1). It authenticates nothing; the code
     /// that the page returns is redeemed with `authenticate(scheme: "external")`.
-    public func beginExternalSignIn() async throws -> ExternalSignIn.Begin {
-        try ExternalSignIn.Begin(try await proposeSignIn(scheme: "external", fields: [:]))
+    /// `prefer` is the id of an `ext:auth_external` option that the user chose;
+    /// it is sent only while the server lists that option.
+    public func beginExternalSignIn(prefer: String? = nil) async throws -> ExternalSignIn.Begin {
+        var fields: JSONObject = [:]
+        if let prefer, ExternalSignIn.options(state.server).contains(where: { $0.id == prefer }) {
+            fields["ext"] = .object(["auth_external": .object(["prefer": .string(prefer)])])
+        }
+        return try ExternalSignIn.Begin(try await proposeSignIn(scheme: "external", fields: fields))
     }
 
     /// Begins a passkey ceremony and returns its passkey page (§4.10.1). This

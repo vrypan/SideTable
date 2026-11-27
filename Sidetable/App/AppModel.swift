@@ -682,8 +682,8 @@ final class AppModel {
     func requestEmail(_ email: String, server: ServerModel) {
         server.connection.requestEmail(email, reportError: { [weak server] in server?.error = $0 })
     }
-    func requestExternalSignIn(server: ServerModel) {
-        server.connection.requestExternalSignIn(reportError: { [weak server] in server?.error = $0 })
+    func requestExternalSignIn(server: ServerModel, prefer: String? = nil) {
+        server.connection.requestExternalSignIn(prefer: prefer, reportError: { [weak server] in server?.error = $0 })
     }
     func requestPasskeyPage(server: ServerModel, action: PasskeyAction) {
         server.connection.requestPasskeyPage(action, reportError: { [weak server] in server?.error = $0 })

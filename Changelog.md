@@ -4,6 +4,8 @@
 
 ### Added
 
+- Show the server's own names for its sign-in methods, such as "Sign in with Acme SSO", from `server.labels`.
+- Offer each external sign-in provider that a server lists with `ext:auth_external`, such as GitHub or Google, as its own button. The chosen provider is sent with the sign-in request.
 - Sign in, or create an account, with a passkey on servers that offer a passkey page. The passkey runs in your browser on the server's own page, and the page returns to SideTable with a single-use code.
 
 ### Changed

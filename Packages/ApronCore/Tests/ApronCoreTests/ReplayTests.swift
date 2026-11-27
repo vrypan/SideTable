@@ -247,3 +247,27 @@ func historyRoomRecordsCannotReplaceDeliveryState(version: String) {
         ["user_id": .string("ada"), "roles": .array([.string("ops")])]
     ]) == ["ada"])
 }
+
+@Test func signInLabelsAndExternalOptionsAreBoundedAndTyped() {
+    let server: JSONObject = ["labels": .object(["external": .string("  Acme\nSSO  "), "token": .number(1),
+                                                 "email": .string(String(repeating: "x", count: 50)), "guest": .string(" \t ")])]
+    #expect(SignInLabels.label("external", server: server) == "Acme SSO")
+    #expect(SignInLabels.label("token", server: server) == nil && SignInLabels.label("guest", server: server) == nil)
+    #expect(SignInLabels.label("email", server: server) == String(repeating: "x", count: 39) + "…")
+    #expect(SignInLabels.label("webauthn", server: [:]) == nil)
+
+    var options: JSONObject = ["capabilities": .array([.string("ext:auth_external")]), "ext": .object(["auth_external": .object(["options": .array([
+        .object(["id": .string("sso"), "label": .string("Acme SSO")]),
+        .object(["id": .string("github"), "label": .string("GitHub")]),
+        .object(["id": .string("github"), "label": .string("Duplicate")]),
+        .object(["id": .string(String(repeating: "a", count: 65)), "label": .string("Too long")]),
+        .object(["id": .number(3), "label": .string("Wrong type")]),
+        .string("not an object")
+    ])])])]
+    #expect(ExternalSignIn.options(options) == [.init(id: "sso", label: "Acme SSO"), .init(id: "github", label: "GitHub")])
+    options["capabilities"] = .array([])
+    #expect(ExternalSignIn.options(options).isEmpty)
+    let single: JSONObject = ["capabilities": .array([.string("ext:auth_external")]), "ext": .object(["auth_external": .object(["options": .array([
+        .object(["id": .string("sso"), "label": .string("Acme SSO")])])])])]
+    #expect(ExternalSignIn.options(single).isEmpty)
+}

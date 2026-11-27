@@ -37,17 +37,17 @@ struct SignInView: View {
                     }
                 }
                 if schemes.contains("guest") {
-                    GroupBox("Join as a guest") {
+                    GroupBox {
                         VStack(alignment: .leading, spacing: 10) {
                             TextField("Display name", text: $name).textFieldStyle(.roundedBorder)
                             Text("Guest identities may change after reconnecting.").font(.caption).foregroundStyle(.secondary)
                             Button("Continue as Guest") { model.signIn(server, scheme: "guest", fields: ["name": .string(name)]) }
                                 .buttonStyle(.borderedProminent).accessibilityIdentifier("guestSignIn")
                         }.padding(8).frame(maxWidth: .infinity, alignment: .leading)
-                    }
+                    } label: { Text(userText: title("guest", default: "Join as a guest")) }
                 }
                 if schemes.contains("email") {
-                    GroupBox("Sign in with email") {
+                    GroupBox {
                         VStack(alignment: .leading, spacing: 10) {
                             TextField("Email address", text: $email).textFieldStyle(.roundedBorder)
                             Button(server.snapshot.pendingSignIn == "email" ? "Send a New Code" : "Send Code") { code = ""; model.requestEmail(email, server: server) }.disabled(email.isEmpty)
@@ -56,10 +56,10 @@ struct SignInView: View {
                                 Button("Verify Code") { model.signIn(server, scheme: "email", fields: ["token": .string(code)]) }.disabled(code.isEmpty)
                             }
                         }.padding(8).frame(maxWidth: .infinity, alignment: .leading)
-                    }
+                    } label: { Text(userText: title("email", default: "Sign in with email")) }
                 }
                 if passkeys {
-                    GroupBox("Sign in with a passkey") {
+                    GroupBox {
                         VStack(alignment: .leading, spacing: 10) {
                             Text("Use a passkey on the server’s passkey page in your browser, then allow it to return to SideTable.")
                                 .font(.caption).foregroundStyle(.secondary)
@@ -71,23 +71,30 @@ struct SignInView: View {
                             }.disabled(server.connection.busy)
                             if case .passkey = server.connection.browserAttempt?.purpose { waitingForBrowser }
                         }.padding(8).frame(maxWidth: .infinity, alignment: .leading)
-                    }
+                    } label: { Text(userText: title("webauthn", default: "Sign in with a passkey")) }
                 }
                 if schemes.contains("external"), ExternalSignIn.supports(server.snapshot.server["apron"]) {
-                    GroupBox("Sign in with your browser") {
+                    GroupBox {
                         VStack(alignment: .leading, spacing: 10) {
                             Text("Sign in or create an account on the server’s website, then allow it to return to SideTable.")
                                 .font(.caption).foregroundStyle(.secondary)
-                            Button("Open Sign-in Page") { model.requestExternalSignIn(server: server) }
-                                .disabled(server.connection.busy)
+                            let options = ExternalSignIn.options(server.snapshot.server)
+                            if options.isEmpty {
+                                Button("Open Sign-in Page") { model.requestExternalSignIn(server: server) }
+                                    .disabled(server.connection.busy)
+                            } else {
+                                // ext:auth_external: one choice per option, in the server's order.
+                                FlowButtons(options: options) { model.requestExternalSignIn(server: server, prefer: $0.id) }
+                                    .disabled(server.connection.busy)
+                            }
                             if server.connection.browserAttempt?.purpose == .external { waitingForBrowser }
                         }.padding(8).frame(maxWidth: .infinity, alignment: .leading)
-                    }
+                    } label: { Text(userText: title("external", default: "Sign in with your browser")) }
                 }
                 if schemes.contains("token") {
                     // Expand when a token is the only way to get a full account.
                     let tokenOnly = !schemes.contains("email") && !passkeys && !(schemes.contains("external") && ExternalSignIn.supports(server.snapshot.server["apron"]))
-                    DisclosureGroup("Sign in with a token", isExpanded: Binding(get: { tokenExpanded ?? tokenOnly }, set: { tokenExpanded = $0 })) {
+                    DisclosureGroup(isExpanded: Binding(get: { tokenExpanded ?? tokenOnly }, set: { tokenExpanded = $0 })) {
                         VStack(alignment: .leading, spacing: 10) {
                             if SignInToken.isPublicServer(server.profile.address) {
                                 Text("To get a token for Apron’s public server:").font(.caption).foregroundStyle(.secondary)
@@ -101,7 +108,7 @@ struct SignInView: View {
                             SecureField("Token or sign-in link", text: $token).textFieldStyle(.roundedBorder).onSubmit(signInWithToken)
                             Button("Sign In", action: signInWithToken).disabled(token.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty)
                         }.padding(.top, 8).frame(maxWidth: .infinity, alignment: .leading)
-                    }
+                    } label: { Text(userText: title("token", default: "Sign in with a token")) }
                 }
                 if schemes.isDisjoint(with: ["guest", "email", "token"]) && !passkeys && !(schemes.contains("external") && ExternalSignIn.supports(server.snapshot.server["apron"])) {
                     Text("This server does not offer a sign-in method supported by this build.").foregroundStyle(.orange)
@@ -110,6 +117,10 @@ struct SignInView: View {
             }.disabled(server.busy).padding(36).frame(maxWidth: 520)
                 .frame(maxWidth: .infinity)
         }
+    }
+    /// A scheme's heading: the server's label (§3.2) after "Sign in with", or ours.
+    private func title(_ scheme: String, default fallback: String) -> String {
+        SignInLabels.label(scheme, server: server.snapshot.server).map { "Sign in with " + $0 } ?? fallback
     }
     /// Passkeys run on the server's passkey page (§4.10.1), which arrived in v10.
     private var passkeys: Bool {
@@ -134,5 +145,23 @@ struct SignInView: View {
             model.signIn(server, scheme: "token", fields: ["token": .string(value)])
         } catch { server.error = error.localizedDescription }
         token = ""
+    }
+}
+
+/// The `ext:auth_external` choices, in a row when they fit, else stacked.
+private struct FlowButtons: View {
+    let options: [ExternalSignIn.Option]
+    let choose: (ExternalSignIn.Option) -> Void
+    var body: some View {
+        ViewThatFits(in: .horizontal) {
+            HStack { buttons }
+            VStack(alignment: .leading) { buttons }
+        }
+    }
+    @ViewBuilder private var buttons: some View {
+        ForEach(options) { option in
+            Button { choose(option) } label: { Text(userText: option.label) }
+                .help("Sign in with \(option.label)")
+        }
     }
 }
