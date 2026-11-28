@@ -29,7 +29,12 @@ public struct Notice: Equatable, Sendable, Identifiable {
     public let id = UUID()
     public let record: JSONObject
     public let after: UInt64?
-    public init(record: JSONObject, after: UInt64? = nil) { self.record = record; self.after = after }
+    /// Sent while the connection was being set up, as a server's welcome is,
+    /// rather than in reply to something the user did later.
+    public var greeting = false
+    public init(record: JSONObject, after: UInt64? = nil, greeting: Bool = false) {
+        self.record = record; self.after = after; self.greeting = greeting
+    }
 }
 
 public struct ReactionPosition: Sendable, Equatable, Comparable {
@@ -158,6 +163,11 @@ public struct RecordStore: Sendable, Equatable {
         }
         if raw.bool("deleted") { record.removeValue(forKey: "body"); record.removeValue(forKey: "ext") }
         setMessage(record, id: id)
+    }
+
+    /// Marks the notices received so far as part of the connection's greeting.
+    public mutating func markGreetings() {
+        for index in notices.indices where !notices[index].greeting { notices[index].greeting = true }
     }
 
     private mutating func appendNotice(_ raw: JSONObject) {

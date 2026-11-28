@@ -1,3 +1,4 @@
+import CryptoKit
 import ApronCore
 import AppKit
 import Observation
@@ -54,6 +55,35 @@ final class ServerModel: Identifiable {
     var dismissedNotices: Set<String> = []
     static func noticeKey(_ notice: Notice) -> String {
         (notice.record.object("from").string("user_id") ?? "") + "\n" + (notice.record.object("body").string("text") ?? "")
+    }
+    /// Dismissed welcomes, remembered across launches: "server ID/digest" lines,
+    /// oldest first. A digest, so no server text is kept in preferences.
+    static let dismissedGreetingsKey = "notices.dismissedGreetings"
+    @ObservationIgnored var noticeDefaults: UserDefaults? = .standard
+    @ObservationIgnored private lazy var dismissedGreetings: Set<String> = Set(
+        (noticeDefaults?.string(forKey: Self.dismissedGreetingsKey) ?? "").split(separator: "\n").map(String.init))
+    private func greetingLine(_ notice: Notice) -> String {
+        let digest = SHA256.hash(data: Data(Self.noticeKey(notice).utf8)).prefix(16).map { String(format: "%02x", $0) }.joined()
+        return id.uuidString + "/" + digest
+    }
+    func isDismissed(_ notice: Notice) -> Bool {
+        dismissedNotices.contains(Self.noticeKey(notice)) || (notice.greeting && dismissedGreetings.contains(greetingLine(notice)))
+    }
+    /// Hides the notice for this app session. A welcome stays hidden across
+    /// launches until the server changes its text; a later notice, such as an
+    /// error, is not remembered, so the same error can be shown again.
+    func dismiss(_ notice: Notice) {
+        dismissedNotices.insert(Self.noticeKey(notice))
+        guard notice.greeting, let noticeDefaults else { return }
+        let line = greetingLine(notice), prefix = id.uuidString + "/"
+        var lines = (noticeDefaults.string(forKey: Self.dismissedGreetingsKey) ?? "").split(separator: "\n").map(String.init)
+        guard !lines.contains(line) else { return }
+        lines.append(line)
+        // Keep the latest few per server; older texts are no longer sent.
+        let mine = lines.filter { $0.hasPrefix(prefix) }
+        if mine.count > 20 { let drop = Set(mine.dropLast(20)); lines.removeAll { drop.contains($0) } }
+        noticeDefaults.set(lines.joined(separator: "\n"), forKey: Self.dismissedGreetingsKey)
+        dismissedGreetings = Set(lines)
     }
     init(_ profile: ServerProfile, connection: ServerConnection = ServerConnection()) { self.connection = connection; self.profile = profile; id = profile.id; emojiEdits = EmojiEditQueue(uploads: uploads) }
     var displayTitle: String { snapshot.server.string("title") ?? profile.address }

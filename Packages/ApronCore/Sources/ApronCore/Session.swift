@@ -42,6 +42,10 @@ public actor ApronSession {
     private var hasBootstrapped = false
     /// Retained account/history can outlive the socket that authenticated them.
     private var authenticatedConnection = false
+    /// Notices arriving until then belong to the connection's greeting: a server
+    /// may send its welcome just after the listing instead of before it.
+    private var greetingUntil: ContinuousClock.Instant?
+    static let greetingWindow: Duration = .seconds(3)
     private var roomBuffers: [String: [WireFrame]] = [:]
     private var roomListingResume: Task<Void, any Error>?
     private var memberListingDates: [String: Date] = [:]
@@ -246,7 +250,7 @@ public actor ApronSession {
         state.server = [:]; state.error = nil; state.recoveringRooms = []
         // Unlogged notices belong to this connection, unlike recovered chat history.
         // Servers resend their welcome on reconnect; do not accumulate old copies.
-        state.store.notices = []
+        state.store.notices = []; greetingUntil = nil
         commandRooms = []
         buffered = []; roomBuffers = [:]; bootstrap = false
         publish()
@@ -458,6 +462,7 @@ public actor ApronSession {
         }
         let isNew = p.string("message_id").map { state.store.messages[$0] == nil } ?? false
         state.store.apply(frame)
+        if frame.method == "message", let greetingUntil, ContinuousClock.now < greetingUntil { state.store.markGreetings() }
         if frame.method == "room_update" {
             for record in p.objects("joined") {
                 if let room = record.string("room_id") {
@@ -579,6 +584,7 @@ public actor ApronSession {
             guard epoch == generation else { throw ClientError.disconnected }
             for frame in buffered { applyLive(frame, notify: false) }
             buffered = []; bootstrap = false; hasBootstrapped = true; attempts = 0
+            state.store.markGreetings(); greetingUntil = .now + Self.greetingWindow
             state.phase = .ready; state.error = nil; publish()
         } catch {
             if epoch == generation {

@@ -71,13 +71,14 @@ struct NoticeView: View {
 
 /// Notices without a room, such as a server welcome, shown once beneath the
 /// conversations rather than in each one. Dismissing one also hides the identical
-/// notice a server sends again on reconnect, for the rest of the app session.
+/// notice a server sends again on reconnect, for the rest of the app session; a
+/// dismissed welcome stays hidden across launches.
 struct ServerNoticesView: View {
     @Bindable var model: AppModel
     @Bindable var server: ServerModel
     var body: some View {
         let notices = server.snapshot.store.notices.filter {
-            $0.record.string("room_id") == nil && !server.dismissedNotices.contains(ServerModel.noticeKey($0))
+            $0.record.string("room_id") == nil && !server.isDismissed($0)
         }
         if !notices.isEmpty {
             // Bounded, so accumulated notices cannot push the conversations off screen.
@@ -85,7 +86,7 @@ struct ServerNoticesView: View {
                 VStack(spacing: 0) {
                     ForEach(notices) { notice in
                         NoticeView(model: model, server: server, notice: notice) {
-                            server.dismissedNotices.insert(ServerModel.noticeKey(notice))
+                            server.dismiss(notice)
                         }
                     }
                 }.padding(.vertical, 6)

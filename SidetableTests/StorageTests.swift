@@ -399,3 +399,31 @@ import ApronCore
     #expect(defaults.string(forKey: "sidebar.roomOrder") == "\(kept.uuidString)/b")
     #expect(defaults.string(forKey: "sidebar.expandedRooms") == "")
 }
+
+@MainActor @Test func dismissedWelcomesStayDismissedAcrossLaunchesButLaterNoticesDoNot() throws {
+    let defaults = try #require(UserDefaults(suiteName: "greetings-" + UUID().uuidString))
+    let profile = ServerProfile(address: "wss://chat.example/")
+    func notice(_ text: String, greeting: Bool) -> Notice {
+        Notice(record: ["from": .object(["user_id": .string("~private")]), "body": .object(["text": .string(text)])], greeting: greeting)
+    }
+    let server = ServerModel(profile); server.noticeDefaults = defaults
+    server.dismiss(notice("Welcome. Version 1", greeting: true))
+    server.dismiss(notice("Unknown command", greeting: false))
+    #expect(server.isDismissed(notice("Welcome. Version 1", greeting: true)) && server.isDismissed(notice("Unknown command", greeting: false)))
+    // No server text is kept in preferences.
+    #expect(defaults.string(forKey: ServerModel.dismissedGreetingsKey)?.contains("Welcome") == false)
+
+    let relaunched = ServerModel(profile); relaunched.noticeDefaults = defaults
+    #expect(relaunched.isDismissed(notice("Welcome. Version 1", greeting: true)))
+    // A changed welcome, an error, and the same text sent later are shown again.
+    #expect(!relaunched.isDismissed(notice("Welcome. Version 2", greeting: true)))
+    #expect(!relaunched.isDismissed(notice("Unknown command", greeting: false)))
+    #expect(!relaunched.isDismissed(notice("Welcome. Version 1", greeting: false)))
+    // Another server's identical welcome is its own.
+    let other = ServerModel(ServerProfile(address: "wss://other.example/")); other.noticeDefaults = defaults
+    #expect(!other.isDismissed(notice("Welcome. Version 1", greeting: true)))
+
+    AppModel.forgetSidebarState(server: profile.id, defaults: defaults)
+    let removed = ServerModel(profile); removed.noticeDefaults = defaults
+    #expect(!removed.isDismissed(notice("Welcome. Version 1", greeting: true)))
+}

@@ -472,6 +472,8 @@ func rejectedResumeTokenAllowsNewSignIn(scheme: String) async throws {
     ]))
     try await eventually { await session.snapshot().store.messages["100"] != nil }
     #expect(await session.snapshot().store.notices.count == 1)
+    // Sent as the connection settles, it is the server's greeting.
+    #expect(await session.snapshot().store.notices.first?.greeting == true)
     await session.reconnect(); try await waitUntil(session, .ready)
     #expect(await session.snapshot().store.notices.isEmpty)
     #expect(await session.snapshot().store.messages["100"] != nil)

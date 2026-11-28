@@ -750,8 +750,9 @@ final class AppModel {
         server.profile.savedAccounts.filter { credentials.read(endpoint: server.profile.address, account: $0) != nil }
     }
 
-    /// The sidebar's saved room order and open rooms, as "server ID/room ID" lines.
-    static let sidebarStateKeys = ["sidebar.expandedRooms", "sidebar.roomOrder"]
+    /// The sidebar's saved room order and open rooms, and dismissed welcomes, as
+    /// "server ID/…" lines.
+    static let sidebarStateKeys = ["sidebar.expandedRooms", "sidebar.roomOrder", ServerModel.dismissedGreetingsKey]
     /// Drops a removed server's lines, which nothing would read again.
     static func forgetSidebarState(server: UUID, defaults: UserDefaults = .standard) {
         let prefix = server.uuidString + "/"

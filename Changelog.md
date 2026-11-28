@@ -13,6 +13,7 @@
 
 ### Changed
 
+- Remember a dismissed server welcome across launches. It stays hidden until the server changes its text. Notices sent later, such as errors, are still shown again.
 - Move the server from the top of the sidebar to the titlebar, which shows **Server › Room › Thread** as a path and stays visible when the sidebar is hidden. The server's icon carries a connection dot, a **Reconnect** button appears when disconnected, and clicking the server opens a menu to switch servers and manage them.
 - Give the window distinct surfaces: a grey full-height sidebar with a line on its right edge, a titlebar in its own shade, the conversation on the text background, and a raised composer. The titlebar has the standard height and is opaque, so messages no longer show through it.
 - Remove the members panel's header; the titlebar already names the room and its member count.
