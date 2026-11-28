@@ -106,9 +106,6 @@ struct SidebarThreadsView: View {
                         SidebarCountBadge(count: thread.unread, color: .accentColor)
                     }
                 }
-                if !thread.summary.isEmpty {
-                    Text(userText: thread.summary).font(.caption).foregroundStyle(.secondary).lineLimit(1)
-                }
 
             }
             .contentShape(Rectangle())

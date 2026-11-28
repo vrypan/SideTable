@@ -379,10 +379,13 @@ import ApronCore
     #expect(reopened.servers.first { $0.id == profile.id }?.error == nil)
 }
 
-@MainActor @Test func draggedRoomsTakeTheTargetsPlace() {
+@MainActor @Test func draggedRoomsLandInTheMarkedGap() {
     let list = ["a", "b", "c", "d"]
-    #expect(SidebarView.moving("a", to: "c", in: list) == ["b", "c", "a", "d"])
-    #expect(SidebarView.moving("d", to: "b", in: list) == ["a", "d", "b", "c"])
-    #expect(SidebarView.moving("a", to: "a", in: list) == nil)
-    #expect(SidebarView.moving("x", to: "a", in: list) == nil)
+    #expect(SidebarView.moving("a", toGap: 3, in: list) == ["b", "c", "a", "d"])
+    #expect(SidebarView.moving("a", toGap: 4, in: list) == ["b", "c", "d", "a"])
+    #expect(SidebarView.moving("d", toGap: 1, in: list) == ["a", "d", "b", "c"])
+    #expect(SidebarView.moving("d", toGap: 0, in: list) == ["d", "a", "b", "c"])
+    // The gaps around a room leave it in place.
+    #expect(SidebarView.moving("b", toGap: 1, in: list) == nil && SidebarView.moving("b", toGap: 2, in: list) == nil)
+    #expect(SidebarView.moving("x", toGap: 0, in: list) == nil && SidebarView.moving("a", toGap: 9, in: list) == nil)
 }

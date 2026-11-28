@@ -18,8 +18,11 @@ struct SidebarView: View {
     @AppStorage("sidebar.expandedRooms") private var expandedRoomsStorage = ""
     /// The user's room order, as "server ID/room ID" lines, kept across launches.
     @AppStorage("sidebar.roomOrder") private var roomOrderStorage = ""
-    /// The row a dragged room would take the place of.
-    @State private var dropTarget: String?
+    /// The room being dragged, and the gap it would land in: an index into
+    /// the card's list, drawn as a line above that row (or below the last).
+    @State private var draggedRoom: String?
+    @State private var dropGap: SidebarDropGap?
+    @State private var rowHeights = SidebarRowHeights()
     private var expandedRooms: Set<String> { Set(expandedRoomsStorage.split(separator: "\n").map(String.init)) }
     private func expansionKey(_ room: String, server: ServerModel) -> String { server.id.uuidString + "/" + room }
     /// Rooms in the user's order; rooms never moved keep the server's order, after them.
@@ -31,17 +34,17 @@ struct SidebarView: View {
         }
         return rooms.enumerated().sorted { (rank[$0.element] ?? .max, $0.offset) < (rank[$1.element] ?? .max, $1.offset) }.map(\.element)
     }
-    /// Moves a dropped room into `target`'s place within one card's list, as
-    /// list reordering does: after it when moving down, before it when moving up.
-    static func moving(_ room: String, to target: String, in list: [String]) -> [String]? {
-        guard room != target, let from = list.firstIndex(of: room), let to = list.firstIndex(of: target) else { return nil }
+    /// Moves a dropped room into the gap before `gap` (0...count) in one
+    /// card's list. Nil when the room would stay where it is.
+    static func moving(_ room: String, toGap gap: Int, in list: [String]) -> [String]? {
+        guard let from = list.firstIndex(of: room), (0...list.count).contains(gap), gap != from, gap != from + 1 else { return nil }
         var rooms = list
         rooms.remove(at: from)
-        rooms.insert(room, at: to)
+        rooms.insert(room, at: gap > from ? gap - 1 : gap)
         return rooms
     }
-    private func move(_ room: String, to target: String, in list: [String], server: ServerModel) {
-        guard let rooms = Self.moving(room, to: target, in: list) else { return }
+    private func move(_ room: String, toGap gap: Int, in list: [String], server: ServerModel) {
+        guard let rooms = Self.moving(room, toGap: gap, in: list) else { return }
         // This card's rooms take their new order; other servers' and cards' entries stay.
         let prefix = server.id.uuidString + "/"
         let moved = Set(list)
@@ -205,6 +208,15 @@ struct SidebarView: View {
             .compactMap { $0.string("room_id") }
         return (rooms + threads).reduce(0) { $0 + (server.unread[$1] ?? 0) }
     }
+    /// Where a dragged room will land, as in Finder's sidebar.
+    private var insertionLine: some View {
+        HStack(spacing: 0) {
+            Circle().strokeBorder(Color.accentColor, lineWidth: 1.5).frame(width: 6, height: 6)
+            Rectangle().fill(Color.accentColor).frame(height: 2)
+        }
+        .padding(.leading, SidebarCard.padding).padding(.trailing, SidebarCard.padding)
+        .frame(height: 6).allowsHitTesting(false)
+    }
     /// A room's threads, by ID; the threads view builds their summaries.
     private func threadIDs(_ room: String, server: ServerModel) -> [String] {
         server.snapshot.store.rooms.values.filter { $0.string("parent_room_id") == room }.compactMap { $0.string("room_id") }
@@ -256,25 +268,32 @@ struct SidebarView: View {
             }
         }
         .modifier(RoomContextMenu(model: model, server: server, room: id, isThread: false))
-        // Drag a room onto another to reorder its card; a line shows where it lands.
-        .draggable(SidebarRoomDrag(server: server.id.uuidString, room: id)) {
+        .background(GeometryReader { geometry in
+            Color.clear.onAppear { rowHeights.values[id] = geometry.size.height }
+                .onChange(of: geometry.size.height) { rowHeights.values[id] = $1 }
+        })
+        // Drag a room between others to reorder its card; a line marks the gap.
+        .onDrag {
+            draggedRoom = id
+            let provider = NSItemProvider()
+            provider.registerDataRepresentation(forTypeIdentifier: UTType.sidetableRoom.identifier, visibility: .ownProcess) { done in
+                done(Data(id.utf8), nil); return nil
+            }
+            return provider
+        } preview: {
             Label(server.title(id), systemImage: room.bool("private") ? "lock" : "number")
                 .padding(6).background(.regularMaterial, in: RoundedRectangle(cornerRadius: 6))
         }
-        .dropDestination(for: SidebarRoomDrag.self) { items, _ in
-            defer { dropTarget = nil }
-            guard let item = items.first, item.server == server.id.uuidString, list.contains(item.room) else { return false }
-            withAnimation(.easeInOut(duration: 0.2)) { move(item.room, to: id, in: list, server: server) }
-            return true
-        } isTargeted: { targeted in
-            if targeted { dropTarget = id } else if dropTarget == id { dropTarget = nil }
+        .onDrop(of: [.sidetableRoom], delegate: SidebarRoomDrop(
+            room: id, list: list, height: { rowHeights.values[id] ?? 34 }, dragged: $draggedRoom, gap: $dropGap
+        ) { dragged, gap in
+            withAnimation(.easeInOut(duration: 0.2)) { move(dragged, toGap: gap, in: list, server: server) }
+        })
+        .overlay(alignment: .top) {
+            if let gap = dropGap, gap.list == list, list.indices.contains(gap.index), list[gap.index] == id { insertionLine.offset(y: -1) }
         }
-        .overlay {
-            if dropTarget == id {
-                RoundedRectangle(cornerRadius: SidebarCard.radius - 1, style: .continuous)
-                    .strokeBorder(Color.accentColor, style: StrokeStyle(lineWidth: 1.5, dash: [4, 3]))
-                    .allowsHitTesting(false)
-            }
+        .overlay(alignment: .bottom) {
+            if let gap = dropGap, gap.list == list, gap.index == list.count, list.last == id { insertionLine.offset(y: 1) }
         }
         if expanded {
             SidebarThreadsView(model: model, server: server, parent: id)
@@ -283,12 +302,49 @@ struct SidebarView: View {
     }
 }
 
-/// A room dragged within the sidebar, to reorder it.
-struct SidebarRoomDrag: Codable, Transferable {
-    let server: String
+/// The gap a dragged room would land in, and the row that showed it.
+struct SidebarDropGap: Equatable {
+    let list: [String]
+    let index: Int
+    let owner: String
+}
+
+/// Row heights, written during layout and read while dragging. A
+/// reference, so recording them causes no further updates.
+final class SidebarRowHeights { var values: [String: CGFloat] = [:] }
+
+/// Drops on a room row: the upper half is the gap above it, the lower half
+/// the gap below. Only rooms dragged from this sidebar are accepted.
+struct SidebarRoomDrop: DropDelegate {
     let room: String
-    static var transferRepresentation: some TransferRepresentation {
-        CodableRepresentation(contentType: .sidetableRoom)
+    let list: [String]
+    let height: () -> CGFloat
+    @Binding var dragged: String?
+    @Binding var gap: SidebarDropGap?
+    let perform: (String, Int) -> Void
+
+    private func target(_ info: DropInfo) -> Int? {
+        guard let dragged, list.contains(dragged), let index = list.firstIndex(of: room) else { return nil }
+        let gap = info.location.y < height() / 2 ? index : index + 1
+        // The room's own gaps would leave it where it is.
+        return SidebarView.moving(dragged, toGap: gap, in: list) == nil ? nil : gap
+    }
+    func validateDrop(info: DropInfo) -> Bool { dragged.map(list.contains) == true }
+    func dropUpdated(info: DropInfo) -> DropProposal? {
+        let index = target(info)
+        // Show the gap above the next row rather than below this one.
+        gap = index.map { SidebarDropGap(list: list, index: $0, owner: room) }
+        return DropProposal(operation: index == nil ? .forbidden : .move)
+    }
+    func dropExited(info: DropInfo) {
+        // The next row may already have taken over the gap.
+        if gap?.owner == room { gap = nil }
+    }
+    func performDrop(info: DropInfo) -> Bool {
+        defer { gap = nil; dragged = nil }
+        guard let dragged, let index = target(info) else { return false }
+        perform(dragged, index)
+        return true
     }
 }
 
