@@ -170,21 +170,20 @@ final class SidetableUITests: XCTestCase {
         let toggle = app.buttons["toggleMembers"]
         XCTAssertTrue(toggle.waitForExistence(timeout: 10))
         app.buttons["sidebarRoom-development"].click()
-        let title = app.staticTexts["membersDiscussion"]
+        // The panel has no title of its own; the titlebar names the room.
         let search = app.textFields["memberSearch"]
         let transcript = app.scrollViews["transcript-development"]
-        XCTAssertTrue(title.waitForExistence(timeout: 5))
+        XCTAssertTrue(search.waitForExistence(timeout: 5))
         XCTAssertLessThan(app.buttons["sidebarRoom-development"].frame.maxX, search.frame.minX)
         XCTAssertLessThan(search.frame.maxX, transcript.frame.minX)
         XCTAssertTrue(app.buttons["memberRow-ben"].exists)
         search.click(); search.typeText("ben")
         app.buttons["sidebarRoom-general"].click()
-        XCTAssertEqual(title.value as? String, userText("General"))
         XCTAssertEqual(search.value as? String, "")
         XCTAssertTrue(app.buttons["memberRow-maya"].exists)
         app.buttons["sidebarRoom-development"].click()
         toggle.click()
-        expectation(for: NSPredicate(format: "exists == false"), evaluatedWith: title)
+        expectation(for: NSPredicate(format: "exists == false"), evaluatedWith: search)
         waitForExpectations(timeout: 3)
         let count = app.staticTexts["collapsedMemberCount"]
         let avatar = app.buttons["collapsedMember-ben"]
@@ -194,7 +193,7 @@ final class SidetableUITests: XCTestCase {
         XCTAssertLessThan(toggle.frame.maxX, transcript.frame.minX)
         XCTAssertFalse(app.buttons["collapsedMember-maya"].exists)
         toggle.click()
-        XCTAssertTrue(title.waitForExistence(timeout: 5))
+        XCTAssertTrue(search.waitForExistence(timeout: 5))
         let handle = app.descendants(matching: .any)["membersResizeHandle"]
         let startX = transcript.frame.minX
         let grip = handle.coordinate(withNormalizedOffset: CGVector(dx: 0.5, dy: 0.5))

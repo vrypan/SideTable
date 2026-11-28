@@ -53,15 +53,8 @@ struct MembersView: View {
         let members = MemberListEntry.members(in: room, store: server.snapshot.store, presenceAvailable: presenceAvailable)
         let matchingMembers = MemberListEntry.matching(members, query: search)
         VStack(alignment: .leading, spacing: 0) {
-            HStack {
-                VStack(alignment: .leading, spacing: 4) {
-                    Text("Members").font(.headline)
-                    Text(userText: server.title(room)).font(.callout).lineLimit(1)
-                        .accessibilityIdentifier("membersDiscussion")
-                    Text(userText: server.displayTitle).font(.caption).foregroundStyle(.secondary).lineLimit(1)
-                }
-                Spacer()
-            }.padding(18)
+            // No title, room name or count: the titlebar shows the room and its
+            // member count. The search field leaves room for the panel's toggle.
             HStack {
                 TextField("Search members", text: $search).textFieldStyle(.roundedBorder)
                     .accessibilityIdentifier("memberSearch")
@@ -69,9 +62,7 @@ struct MembersView: View {
                     Button { search = "" } label: { Image(systemName: "xmark.circle.fill") }
                         .buttonStyle(.plain).help("Clear search").accessibilityLabel("Clear member search")
                 }
-            }.padding(.horizontal, 12)
-            Text(userText: presenceAvailable ? "\(members.count) members · \(members.filter(\.isActive).count) active" : "\(members.count) members")
-                .font(.caption).foregroundStyle(.secondary).padding(12)
+            }.padding(.leading, 12).padding(.trailing, 44).padding(.vertical, 10)
             Divider()
             List(matchingMembers) { member in
                 let profile = member.profile
