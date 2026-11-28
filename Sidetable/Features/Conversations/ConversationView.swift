@@ -484,8 +484,8 @@ struct ConversationView: View {
             guard !model.preview || ProcessInfo.processInfo.arguments.contains("--preview-links") else { return }
             await composerState.linkLoader.refresh(linkRequest)
         }
-            .padding(12).background(Color(nsColor: .controlBackgroundColor), in: RoundedRectangle(cornerRadius: 12))
-            .overlay(RoundedRectangle(cornerRadius: 12).strokeBorder(.quaternary))
+            .padding(12).background(Color(nsColor: Surface.composer), in: RoundedRectangle(cornerRadius: 12))
+            .overlay(RoundedRectangle(cornerRadius: 12).strokeBorder(Color(nsColor: .separatorColor)))
             .padding(.horizontal, 18).padding(.bottom, 16).padding(.top, 6)
     }
 }

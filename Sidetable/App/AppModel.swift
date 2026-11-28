@@ -19,12 +19,14 @@ final class AppModel {
     var membersWidth = AppModel.defaultMembersWidth
     var showServerSignIn = false
     var activePanel: ConversationPanel? { workspace.activePanel }
-    /// The titlebar's room part: its title and member summary.
-    var conversationTitleParts: (title: String, members: String)? {
+    /// The titlebar's room part: a thread's parent room, the room or thread
+    /// title, and its member summary.
+    var conversationTitleParts: (parent: (id: String, title: String)?, title: String, members: String)? {
         guard let panel = activePanel,
               let server = servers.first(where: { $0.id == panel.serverID && $0.account == panel.account }) else { return nil }
         let record = server.snapshot.store.rooms[panel.room] ?? [:]
-        return (server.title(panel.room), RoomDetails.memberSummary(room: record, members: server.snapshot.store.members[panel.room]))
+        let parent = record.string("parent_room_id").map { (id: $0, title: server.title($0)) }
+        return (parent, server.title(panel.room), RoomDetails.memberSummary(room: record, members: server.snapshot.store.members[panel.room]))
     }
     var conversationWindowTitle: String {
         guard let panel = activePanel,

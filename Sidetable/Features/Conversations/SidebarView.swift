@@ -98,6 +98,10 @@ struct SidebarView: View {
                     }
                     .padding(.vertical, 10)
                 }
+                // The rooms stay below the traffic lights, on the sidebar's own
+                // surface, without the system's fade under the titlebar.
+                .modifier(PlainScrollTop())
+                .clipped()
                 // Private rooms stay at the bottom, above the account, and scroll
                 // on their own when there are many.
                 if !privateRooms.isEmpty {
@@ -436,5 +440,16 @@ struct SidebarCardRow<Content: View>: View {
                 }
             }
             .onHover { hovered = $0 }
+    }
+}
+
+/// No scroll-edge effect at the top, where the view is clipped instead.
+struct PlainScrollTop: ViewModifier {
+    func body(content: Content) -> some View {
+        if #available(macOS 26.0, *) {
+            content.scrollEdgeEffectHidden(true, for: .top)
+        } else {
+            content
+        }
     }
 }

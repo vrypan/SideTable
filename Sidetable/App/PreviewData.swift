@@ -190,6 +190,11 @@ import AppKit
             model.readMarkers[DraftKey(server: server.id, account: server.account, room: "general")] = "1900000000077"
             server.unread["general"] = 2
         }
+        if ProcessInfo.processInfo.arguments.contains("--preview-long-member") {
+            server.snapshot.store.users["maya"]?["name"] = .string("MayaChenFeatherstonehaughVonHohenzollernSigmaringenTheThird")
+            server.snapshot.store.users["ada"]?["roles"] = .array([.string("moderator"), .string("administrator-of-everything"), .string("release-manager")])
+            model.membersWidth = AppModel.membersWidthRange.lowerBound
+        }
         if ProcessInfo.processInfo.arguments.contains("--preview-members") {
             model.showMembers = true
             server.snapshot.store.members["general"] = ["ada", "maya"]

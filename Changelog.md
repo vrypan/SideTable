@@ -13,7 +13,9 @@
 
 ### Changed
 
-- Move the server from the top of the sidebar to the titlebar, which shows the server and room as a path and stays visible when the sidebar is hidden. The server's icon carries a connection dot, a **Reconnect** button appears when disconnected, and clicking the server opens a menu to switch servers and manage them.
+- Move the server from the top of the sidebar to the titlebar, which shows **Server › Room › Thread** as a path and stays visible when the sidebar is hidden. The server's icon carries a connection dot, a **Reconnect** button appears when disconnected, and clicking the server opens a menu to switch servers and manage them.
+- Give the window distinct surfaces: a grey full-height sidebar with a line on its right edge, a titlebar in its own shade, the conversation on the text background, and a raised composer. The titlebar has the standard height and is opaque, so messages no longer show through it.
+- Remove the members panel's header; the titlebar already names the room and its member count.
 - Require macOS 15 or later.
 - Group the sidebar's rooms in Scotty-style cards: **Rooms**, and **Private Rooms** pinned at the bottom above the account. Cards fold and unfold, show their unread totals on the side, and outline the selected conversation. Each room's threads open and close with their own chevron, remembered across launches, instead of following the selection, and a room's unread count includes its threads'. Drag rooms to reorder them. Browsing and creating rooms moved to a **+** menu on the Rooms heading.
 - Show reactions in the order in which they first appeared on a message, rather than sorted. A reaction keeps its place when people remove and add it again.

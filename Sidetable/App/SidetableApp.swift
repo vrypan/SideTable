@@ -22,7 +22,7 @@ struct SidetableApp: App {
                 }
         }
         .windowStyle(.titleBar)
-        .windowToolbarStyle(.unifiedCompact)
+        .windowToolbarStyle(.unified)
         .defaultSize(width: 1160, height: 780)
         .commands {
             ServerCommands(model: model)
@@ -134,6 +134,28 @@ final class AppDelegate: NSObject, NSApplicationDelegate, UNUserNotificationCent
     private var previewWindow: NSWindow?
     func applicationDidFinishLaunching(_ notification: Notification) {
         UNUserNotificationCenter.current().delegate = self
+        // Snapshots the app's real window. The stand-in window that
+        // --render-preview builds sections its toolbar differently, so
+        // titlebar work is checked with this one.
+        if let index = ProcessInfo.processInfo.arguments.firstIndex(of: "--render-window"), ProcessInfo.processInfo.arguments.count > index + 1 {
+            let path = ProcessInfo.processInfo.arguments[index + 1]
+            let light = ProcessInfo.processInfo.arguments.contains("--preview-light")
+            Task { @MainActor in
+                try? await Task.sleep(for: .seconds(3))
+                guard let window = NSApp.windows.first(where: { $0.isVisible && $0.toolbar != nil }),
+                      let frameView = window.contentView?.superview else { print("No window to render"); NSApp.terminate(nil); return }
+                window.appearance = NSAppearance(named: light ? .aqua : .darkAqua)
+                try? await Task.sleep(for: .seconds(1))
+                frameView.layoutSubtreeIfNeeded()
+                guard let bitmap = frameView.bitmapImageRepForCachingDisplay(in: frameView.bounds) else { print("Window bitmap unavailable"); NSApp.terminate(nil); return }
+                frameView.cacheDisplay(in: frameView.bounds, to: bitmap)
+                if let data = bitmap.representation(using: .png, properties: [:]) {
+                    let destination = FileManager.default.temporaryDirectory.appendingPathComponent(URL(fileURLWithPath: path).lastPathComponent)
+                    do { try data.write(to: destination); print("Rendered window: \(destination.path)") } catch { print("Window render failed: \(error)") }
+                }
+                NSApp.terminate(nil)
+            }
+        }
         if let index = ProcessInfo.processInfo.arguments.firstIndex(of: "--render-preview"), ProcessInfo.processInfo.arguments.count > index + 1 {
             let path = ProcessInfo.processInfo.arguments[index + 1]
             let light = ProcessInfo.processInfo.arguments.contains("--preview-light")
@@ -160,6 +182,9 @@ final class AppDelegate: NSObject, NSApplicationDelegate, UNUserNotificationCent
                 // The registration domain is not saved, so previews never change real settings.
                 UserDefaults.standard.register(defaults: ["sidebar.expandedRooms": server.id.uuidString + "/general"])
                 server.unread["release"] = 1
+            }
+            if ProcessInfo.processInfo.arguments.contains("--preview-thread"), let server = previewModel.current {
+                previewModel.selectRoom("release", server: server, asThread: true)
             }
             if ProcessInfo.processInfo.arguments.contains("--preview-rich-composer"), let server = previewModel.current {
                 previewModel.setDraft(SavedDraft(text: "Hi @maya, let’s discuss **the release** in #release.\nBring *ideas* and `code samples`."), server: server, room: "general")
@@ -211,9 +236,9 @@ final class AppDelegate: NSObject, NSApplicationDelegate, UNUserNotificationCent
                 .frame(maxWidth: .infinity, maxHeight: .infinity)
                 .background(Color(nsColor: .windowBackgroundColor))
                 .environment(\.colorScheme, light ? .light : .dark))
-            let window = NSWindow(contentRect: NSRect(x: 0, y: 0, width: narrow ? 760 : 1160, height: 740), styleMask: [.titled, .closable, .resizable], backing: .buffered, defer: false)
+            let window = NSWindow(contentRect: NSRect(x: 0, y: 0, width: narrow ? 760 : 1160, height: 740), styleMask: [.titled, .closable, .resizable, .fullSizeContentView], backing: .buffered, defer: false)
             window.title = "SideTable Preview"; window.contentView = view
-            window.toolbarStyle = .unifiedCompact
+            window.toolbarStyle = .unified
             window.appearance = NSAppearance(named: light ? .aqua : .darkAqua)
             window.makeKeyAndOrderFront(nil); previewWindow = window
             Task { @MainActor in

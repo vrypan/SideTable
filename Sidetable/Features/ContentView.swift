@@ -4,7 +4,8 @@ import ApronCore
 
 struct ContentView: View {
     @Bindable var model: AppModel
-    @State private var visibility: NavigationSplitViewVisibility = .all
+    @State private var visibility: NavigationSplitViewVisibility =
+        ProcessInfo.processInfo.arguments.contains("--preview-sidebar-hidden") ? .detailOnly : .all
     private var warningServer: ServerModel? { model.servers.first { $0.protocolWarning != nil } }
     private var alertMessage: String? { model.globalError ?? warningServer?.protocolWarning }
     private func dismissAlert() {
@@ -14,6 +15,25 @@ struct ContentView: View {
     var body: some View {
         NavigationSplitView(columnVisibility: $visibility) {
             SidebarView(model: model)
+                // One surface from the traffic lights down to the account: the
+                // sidebar's part of the bar takes the sidebar's color.
+                .background(Color(nsColor: Surface.sidebar).ignoresSafeArea())
+                // A full-height line on its right edge, as Safari's sidebar has.
+                .overlay(alignment: .trailing) {
+                    Rectangle().fill(Color(nsColor: Surface.edge)).frame(width: 1).ignoresSafeArea()
+                }
+                // The system's toggle sits in a glass circle; ours is flat, at the
+                // trailing edge of the sidebar's part of the bar. It stays in the
+                // bar while the sidebar is hidden.
+                .toolbar(removing: .sidebarToggle)
+                .toolbar {
+                    if #available(macOS 26.0, *) {
+                        ToolbarSpacer(.flexible)
+                        ToolbarItem(placement: .automatic) { sidebarToggle }.sharedBackgroundVisibility(.hidden)
+                    } else {
+                        ToolbarItem(placement: .primaryAction) { sidebarToggle }
+                    }
+                }
                 .navigationSplitViewColumnWidth(min: 190, ideal: 230, max: 320)
         } detail: {
             // The members sidebar sits between room navigation and the conversation.
@@ -48,19 +68,39 @@ struct ContentView: View {
                     }
                 }
                 .frame(maxHeight: .infinity)
-                .background(Color(nsColor: .windowBackgroundColor), ignoresSafeAreaEdges: [])
+                .background(Color(nsColor: Surface.content), ignoresSafeAreaEdges: [])
                 discussions
                     .frame(minWidth: 300, maxWidth: .infinity, maxHeight: .infinity)
+                    // Scroll views draw into the titlebar's area; keep the transcript below it.
+                    .clipped()
                     .layoutPriority(1)
             }
             // The window keeps its title for the Window menu and Mission Control;
             // the bar shows the server and room as a path instead.
             .navigationTitle(model.conversationWindowTitle)
-            .background(HiddenWindowTitle())
+            // The conversation's surface stops at the titlebar. The conversation's
+            // part of the bar has its own shade, with a line between them.
+            .background(Color(nsColor: Surface.content), ignoresSafeAreaEdges: [])
+            .overlay(alignment: .top) { Rectangle().fill(Color(nsColor: Surface.edge)).frame(height: 1) }
+            .background(Color(nsColor: Surface.titlebar).ignoresSafeArea())
             .toolbar {
-                ToolbarItem(placement: .principal) { ServerTitleBar(model: model) }
+                // Plain title text, rather than in the toolbar's capsule.
+                if #available(macOS 26.0, *) {
+                    ToolbarItem(placement: .primaryAction) { ServerTitleBar(model: model) }
+                        .sharedBackgroundVisibility(.hidden)
+                } else {
+                    ToolbarItem(placement: .primaryAction) { ServerTitleBar(model: model) }
+                }
             }
         }
+        .toolbar(removing: .title)
+        // The sidebar and the conversation paint their own parts of the bar, so
+        // the sidebar's edge line can run through it. The system's bar
+        // background is one color for the whole window and would cover both.
+        .toolbarBackgroundVisibility(.hidden, for: .windowToolbar)
+        // Required, not only a style: with the default soft edge, the sidebar's
+        // scroll view renders blank under the colored bar in window snapshots.
+        .modifier(HardScrollEdges())
         .onAppear { model.ensureInitialPanel() }
         .sheet(isPresented: $model.showServerSignIn) {
             if let server = model.current { SignInView(model: model, server: server).frame(minWidth: 420, minHeight: 360) }
@@ -77,6 +117,17 @@ struct ContentView: View {
         .alert("SideTable", isPresented: Binding(get: { alertMessage != nil }, set: { if !$0 { dismissAlert() } })) {
             Button("OK", role: .cancel) { }
         } message: { Text(userText: alertMessage ?? "") }
+    }
+
+    private var sidebarToggle: some View {
+        let hidden = visibility == .detailOnly
+        return Button { withAnimation { visibility = hidden ? .all : .detailOnly } } label: {
+            Image(systemName: "sidebar.left").font(.system(size: 15)).frame(width: 28, height: 24).contentShape(Rectangle())
+        }
+        .buttonStyle(.borderless)
+        .help(hidden ? "Show Sidebar" : "Hide Sidebar")
+        .accessibilityLabel(hidden ? "Show Sidebar" : "Hide Sidebar")
+        .accessibilityIdentifier("sidebarToggle")
     }
 
     private var discussions: some View {
@@ -171,16 +222,18 @@ struct ServerTitleBar: View {
             if let server = model.current {
                 Button { showMenu(server) } label: {
                     HStack(spacing: 7) {
-                        AvatarView(name: server.displayTitle, size: 20, source: server.serverAvatar,
+                        AvatarView(name: server.displayTitle, size: 18, source: server.serverAvatar,
                                    endpoint: URL(string: server.profile.address), cache: server.avatars)
                             .overlay(alignment: .bottomTrailing) { ConnectionDot(phase: server.snapshot.phase).offset(x: 3, y: 3) }
-                        Text(userText: server.displayTitle).font(.system(size: 13, weight: .semibold)).lineLimit(1)
-                        Image(systemName: "chevron.down").font(.system(size: 8, weight: .bold)).foregroundStyle(.secondary)
+                        Text(userText: server.displayTitle).font(Self.titleFont).lineLimit(1)
                     }
-                    .padding(.leading, 4).padding(.trailing, 7).padding(.vertical, 3)
-                    .background(hovered ? Color.primary.opacity(0.08) : .clear, in: RoundedRectangle(cornerRadius: 6))
+                    // The hover fill reaches past the text; negative margins keep the
+                    // text where an unpadded title would be.
+                    .padding(.horizontal, 5).padding(.vertical, 3)
+                    .background(hovered ? Color.primary.opacity(0.1) : .clear, in: RoundedRectangle(cornerRadius: 6))
                     .background(MenuAnchorView(anchor: anchor))
                     .contentShape(Rectangle())
+                    .padding(.horizontal, -5).padding(.vertical, -3)
                 }
                 .buttonStyle(.plain)
                 .onHover { hovered = $0 }
@@ -194,16 +247,27 @@ struct ServerTitleBar: View {
                         .help("Connect to \(server.displayTitle) again")
                 }
                 if let parts = model.conversationTitleParts {
-                    Image(systemName: "chevron.right").font(.system(size: 9, weight: .semibold)).foregroundStyle(.tertiary)
-                    (Text(userText: parts.title).fontWeight(.semibold) + Text(" · " + parts.members).foregroundColor(.secondary))
-                        .font(.system(size: 13)).lineLimit(1).truncationMode(.tail)
+                    if let parent = parts.parent {
+                        // A thread: its room comes first, and opens the room.
+                        separator
+                        Button { model.selectRoom(parent.id, server: server) } label: {
+                            Text(userText: parent.title).font(Self.titleFont).lineLimit(1).contentShape(Rectangle())
+                        }
+                        .buttonStyle(.plain).help("Open \(parent.title)")
+                        .layoutPriority(-1)
+                    }
+                    separator
+                    (Text(userText: parts.title).font(Self.titleFont)
+                        + Text(" · " + parts.members).font(Self.detailFont).foregroundColor(.secondary))
+                        .lineLimit(1).truncationMode(.tail)
                         .layoutPriority(-1)
                 }
             } else {
-                Text("SideTable").font(.system(size: 13, weight: .semibold))
+                Text("SideTable").font(Self.titleFont)
                 Button("Add Server…") { model.showAddServer = true }.controlSize(.small)
             }
         }
+        .padding(.horizontal, 6)
         .sheet(item: $detailsServer) { server in ServerDetailsView(model: model, server: server) }
         .confirmationDialog("Remove \(removingServer?.displayTitle ?? "this server")?",
                             isPresented: Binding(get: { removingServer != nil }, set: { if !$0 { removingServer = nil } })) {
@@ -211,6 +275,13 @@ struct ServerTitleBar: View {
         } message: {
             Text("Its drafts, saved conversations, downloaded media, and saved sign-ins on this Mac are deleted.")
         }
+    }
+
+    /// The system's window title font, so the path reads as the title.
+    static let titleFont = Font(NSFont.titleBarFont(ofSize: 0))
+    static let detailFont = Font(NSFont.systemFont(ofSize: NSFont.titleBarFont(ofSize: 0).pointSize))
+    private var separator: some View {
+        Image(systemName: "chevron.right").font(.system(size: 9, weight: .semibold)).foregroundStyle(.tertiary)
     }
 
     /// A native menu under the button: the server's address and status, the
@@ -257,17 +328,39 @@ struct ServerTitleBar: View {
     }
 }
 
-/// Hides the window's title in the bar, which shows the server and room
-/// itself, while the window keeps its title for the Window menu.
-struct HiddenWindowTitle: NSViewRepresentable {
-    final class Probe: NSView {
-        override func viewDidMoveToWindow() {
-            super.viewDidMoveToWindow()
-            window?.titleVisibility = .hidden
+/// Scroll views meet the titlebar at a line rather than a soft fade.
+struct HardScrollEdges: ViewModifier {
+    func body(content: Content) -> some View {
+        if #available(macOS 26.0, *) {
+            content.scrollEdgeEffectStyle(.hard, for: .top)
+        } else {
+            content
         }
     }
-    func makeNSView(context: Context) -> NSView { Probe() }
-    func updateNSView(_ view: NSView, context: Context) { view.window?.titleVisibility = .hidden }
+}
+
+/// The window's surfaces. On current macOS the system's window, text and
+/// control backgrounds are one color, so the tones that set the sidebar,
+/// titlebar and composer apart from the conversation are the app's own.
+enum Surface {
+    /// The conversation and members column: the system's text background.
+    static let content = NSColor.textBackgroundColor
+    static let sidebar = tone("SideTableSidebar", dark: 0x29292B, light: 0xE9E9EB)
+    static let titlebar = tone("SideTableTitlebar", dark: 0x303032, light: 0xF5F5F6)
+    /// A raised field on the conversation's surface.
+    static let composer = tone("SideTableComposer", dark: 0x28282A, light: 0xF6F6F7)
+    /// The lines under the titlebar and beside the sidebar: a shadow edge in
+    /// dark, a hairline in light.
+    static let edge = NSColor(name: "SideTableEdge") { appearance in
+        NSColor.black.withAlphaComponent(appearance.bestMatch(from: [.darkAqua, .aqua]) == .darkAqua ? 0.55 : 0.14)
+    }
+    private static func tone(_ name: String, dark: Int, light: Int) -> NSColor {
+        NSColor(name: name) { appearance in
+            let value = appearance.bestMatch(from: [.darkAqua, .aqua]) == .darkAqua ? dark : light
+            return NSColor(srgbRed: CGFloat((value >> 16) & 0xFF) / 255, green: CGFloat((value >> 8) & 0xFF) / 255,
+                           blue: CGFloat(value & 0xFF) / 255, alpha: 1)
+        }
+    }
 }
 
 /// The connection's state as a dot on the server's icon.
