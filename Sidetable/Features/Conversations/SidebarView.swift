@@ -183,7 +183,7 @@ struct SidebarView: View {
         // A thread open inside a folded room selects the room's row instead.
         let selected = active == id || (!expanded && active.map(threads.contains) == true)
         let unread = (server.unread[id] ?? 0) + threads.reduce(0) { $0 + (server.unread[$1] ?? 0) }
-        SidebarCardRow(selected: selected, divider: !first) {
+        SidebarCardRow(selected: selected, divider: !first, action: { model.selectRoom(id, server: server) }) {
             HStack(spacing: 8) {
                 Button {
                     model.selectRoom(id, server: server)
@@ -415,6 +415,10 @@ struct SidebarCardRow<Content: View>: View {
     var divider = true
     /// Extra leading space, such as for threads under their room.
     var indent: CGFloat = 0
+    /// Runs for a click anywhere on the row that no control inside it takes:
+    /// its padding, and around its badge and icons. The row highlights as a
+    /// whole on hover, so all of it must respond.
+    var action: (() -> Void)? = nil
     @ViewBuilder let content: () -> Content
     @State private var hovered = false
 
@@ -423,6 +427,8 @@ struct SidebarCardRow<Content: View>: View {
             .padding(.leading, SidebarCard.padding + indent).padding(.trailing, SidebarCard.padding)
             .padding(.vertical, 7)
             .frame(maxWidth: .infinity, alignment: .leading)
+            .contentShape(Rectangle())
+            .onTapGesture { action?() }
             .background(alignment: .top) {
                 // The hairline starts at the text column, so icons stand in an unbroken column.
                 if divider && !selected {

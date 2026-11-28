@@ -90,7 +90,8 @@ struct SidebarThreadsView: View {
     }
 
     private func row(_ thread: SidebarThread) -> some View {
-        SidebarCardRow(selected: selected == thread.id, divider: true, indent: SidebarCard.textInset - SidebarCard.padding) {
+        SidebarCardRow(selected: selected == thread.id, divider: true, indent: SidebarCard.textInset - SidebarCard.padding,
+                       action: { model.selectRoom(thread.id, server: server, asThread: true) }) {
         Button {
             model.selectRoom(thread.id, server: server, asThread: true)
         } label: {
