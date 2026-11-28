@@ -384,7 +384,11 @@ struct ConnectionDot: View {
             .opacity(pulses && dim ? 0.35 : 1)
             .onAppear { dim = false }
             .onChange(of: pulses, initial: true) { _, pulsing in
-                guard pulsing, !reduceMotion else { dim = false; return }
+                guard pulsing, !reduceMotion else {
+                    // A plain assignment leaves the repeating animation running.
+                    withAnimation(.easeOut(duration: 0.2)) { dim = false }
+                    return
+                }
                 withAnimation(.easeInOut(duration: 0.6).repeatForever(autoreverses: true)) { dim = true }
             }
             .accessibilityHidden(true)

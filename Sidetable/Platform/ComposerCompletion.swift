@@ -125,6 +125,7 @@ enum CommandCompletion {
                          arguments: true, command: command, ghost: ghost)
         }
         var words = body.split(separator: " ", omittingEmptySubsequences: false).map(String.init)
+        let named = Dictionary(commands.map { ($0.name, $0) }, uniquingKeysWith: { first, _ in first })
         let partial = words.removeLast()
         let base = words.joined(separator: " ")
         var items: [Item] = []
@@ -138,7 +139,7 @@ enum CommandCompletion {
                 if candidate.name != full { items[index].more += 1 }
                 continue
             }
-            let exact = commands.first { $0.name == full }
+            let exact = named[full]
             let children = commands.filter { $0.name.hasPrefix(full + " ") }.map { String($0.name.dropFirst(full.count + 1)) }
             var item = Item(kind: .word, label: word, full: full,
                             detail: exact?.description ?? children.joined(separator: ", "), typed: partial.count,

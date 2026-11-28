@@ -389,3 +389,13 @@ import ApronCore
     #expect(SidebarView.moving("b", toGap: 1, in: list) == nil && SidebarView.moving("b", toGap: 2, in: list) == nil)
     #expect(SidebarView.moving("x", toGap: 0, in: list) == nil && SidebarView.moving("a", toGap: 9, in: list) == nil)
 }
+
+@MainActor @Test func removingAServerForgetsItsSidebarState() throws {
+    let defaults = try #require(UserDefaults(suiteName: "sidebar-state-" + UUID().uuidString))
+    let gone = UUID(), kept = UUID()
+    defaults.set("\(gone.uuidString)/a\n\(kept.uuidString)/b\n\(gone.uuidString)/c", forKey: "sidebar.roomOrder")
+    defaults.set("\(gone.uuidString)/a", forKey: "sidebar.expandedRooms")
+    AppModel.forgetSidebarState(server: gone, defaults: defaults)
+    #expect(defaults.string(forKey: "sidebar.roomOrder") == "\(kept.uuidString)/b")
+    #expect(defaults.string(forKey: "sidebar.expandedRooms") == "")
+}

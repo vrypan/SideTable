@@ -240,8 +240,19 @@ final class ComposerTextView: NSTextView {
         return (sourceText as NSString).substring(to: selection.location)
     }
     private func currentCommandState() -> CommandCompletion.State? {
-        commandLine.flatMap { CommandCompletion.state(line: $0, context: commands, members: candidates) }
+        // Without a command list there is nothing to complete; skip reading the draft.
+        guard !commands.commands.isEmpty else { return nil }
+        return commandLine.flatMap { CommandCompletion.state(line: $0, context: commands, members: candidates) }
     }
+    /// What the command popover last showed, to skip rebuilding it unchanged.
+    private var shownCommand: ShownCommand?
+    private struct ShownCommand: Equatable {
+        let state: CommandCompletion.State
+        let selected: Int
+        let context: CommandContext
+        let line: String
+    }
+    private var commandColored = false
     var lastInsertionID: UUID?
     private var completionPanel: CompletionPanel?
     private var suggestions: [ComposerSuggestion] = []
@@ -405,7 +416,7 @@ final class ComposerTextView: NSTextView {
     }
     func hideCompletions() {
         if let panel = completionPanel { panel.parent?.removeChildWindow(panel); panel.orderOut(nil) }
-        completionPanel = nil; suggestions = []; completionQuery = nil; commandState = nil
+        completionPanel = nil; suggestions = []; completionQuery = nil; commandState = nil; shownCommand = nil
     }
     /// Replaces the text before the caret with a completed command line.
     private func replaceCommandLine(_ line: String) {
@@ -423,8 +434,11 @@ final class ComposerTextView: NSTextView {
     /// Colors the command name and shows its hint after the caret, as a shell does.
     private func updateCommandStyling() {
         guard let layoutManager, let storage = textStorage else { return }
+        // Nothing to style, and nothing styled before: the usual case for a message.
+        if commands.commands.isEmpty, !commandColored, commandGhost == nil { return }
         let whole = NSRange(location: 0, length: storage.length)
-        layoutManager.removeTemporaryAttribute(.foregroundColor, forCharacterRange: whole)
+        if commandColored { layoutManager.removeTemporaryAttribute(.foregroundColor, forCharacterRange: whole) }
+        commandColored = false
         let text = sourceText
         let firstLine = text.split(separator: "\n", maxSplits: 1, omittingEmptySubsequences: false).first.map(String.init) ?? ""
         let state = CommandCompletion.state(line: firstLine, context: commands, members: [])
@@ -433,6 +447,7 @@ final class ComposerTextView: NSTextView {
             let range = NSRange(location: 0, length: ("/" + command.name as NSString).length)
             layoutManager.addTemporaryAttribute(.foregroundColor, value: NSColor.controlAccentColor,
                 forCharacterRange: ComposerPresentation.displayRange(range, in: storage))
+            commandColored = true
             let caret = sourceSelection
             if caret.length == 0, caret.location == (text as NSString).length, firstLine == text { ghost = state?.ghost }
         }
@@ -450,6 +465,10 @@ final class ComposerTextView: NSTextView {
     }
     private func showCommandCompletions(_ state: CommandCompletion.State) {
         guard let window, let line = commandLine else { return }
+        // A keystroke refreshes twice, for the text and for the caret; build once.
+        let shown = ShownCommand(state: state, selected: selectedSuggestion, context: commands, line: line)
+        if completionPanel != nil, shownCommand == shown { return }
+        shownCommand = shown
         let panel = completionPanel ?? CompletionPanel(contentRect: .zero, styleMask: [.borderless, .nonactivatingPanel], backing: .buffered, defer: false)
         let start = firstRect(forCharacterRange: NSRange(location: 0, length: 0), actualRange: nil)
         let screen = window.screen?.visibleFrame ?? window.frame

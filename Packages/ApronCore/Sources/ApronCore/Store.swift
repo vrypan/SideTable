@@ -301,7 +301,8 @@ public struct RecordStore: Sendable, Equatable {
         }
         timelines[room] = nil
         reactions = reactions.filter { !ids.contains($0.key.first) && $0.value.string("room_id") != room }
-        reactionFirstSeen = reactionFirstSeen.filter { message, _ in reactions.keys.contains { $0.first == message } }
+        let reacted = Set(reactions.keys.map(\.first))
+        reactionFirstSeen = reactionFirstSeen.filter { reacted.contains($0.key) }
         memberships = memberships.filter { $0.key.first != room }
         members[room] = nil
         memberObjects = memberObjects.filter { $0.key.first != room }

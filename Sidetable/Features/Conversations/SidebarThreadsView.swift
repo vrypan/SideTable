@@ -5,7 +5,6 @@ import ApronCore
 struct SidebarThread: Identifiable {
     let id: String
     let title: String
-    let summary: String
     let activity: UInt64
     let unread: Int
 
@@ -15,15 +14,8 @@ struct SidebarThread: Identifiable {
             let messages = store.timeline(id)
             let activity = max(room.logID("latest_log_id") ?? 0, room.logID("log_id") ?? 0,
                                messages.map { $0.logID("log_id") ?? 0 }.max() ?? 0)
-            var summary = excerpt(Spoilers.redacted(room.string("description") ?? ""))
-            if summary.isEmpty, let message = messages.last(where: { !$0.bool("deleted") }) {
-                let body = message.object("body")
-                let text = excerpt(Spoilers.preview(message) ?? "")
-                let content = text.isEmpty && !body.objects("embeds").isEmpty ? "Attachment" : text
-                if !content.isEmpty { summary = store.displayName(message.object("from")) + ": " + content }
-            }
             return Self(id: id, title: room.string("title").flatMap { $0.isEmpty ? nil : $0 } ?? id,
-                        summary: summary, activity: activity, unread: unread[id] ?? 0)
+                        activity: activity, unread: unread[id] ?? 0)
         }.sorted { lhs, rhs in
             if lhs.activity != rhs.activity { return lhs.activity > rhs.activity }
             return lhs.id < rhs.id
@@ -39,13 +31,6 @@ struct SidebarThread: Identifiable {
         let promoted = showingOlder ? nil : selected
         return (entries.filter { visible.contains($0.id) || $0.id == promoted || $0.unread > 0 },
                 entries.filter { !visible.contains($0.id) && $0.id != promoted && $0.unread == 0 })
-    }
-
-    private static func excerpt(_ source: String) -> String {
-        let bounded = String(source.prefix(1024))
-        let parsed = try? AttributedString(markdown: bounded, options: .init(interpretedSyntax: .inlineOnlyPreservingWhitespace))
-        return String(parsed?.characters ?? AttributedString(bounded).characters)
-            .split(whereSeparator: \.isWhitespace).joined(separator: " ")
     }
 }
 

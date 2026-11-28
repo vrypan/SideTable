@@ -406,7 +406,10 @@ final class MessageTextView: NSTextView, NSTextViewDelegate {
     }
 
     func show(_ given: AttributedString, style: MessageTextStyle, emojis: [String: CustomEmojiRender] = [:], emojiKeys: Set<String>? = nil) {
-        if original != given { original = given; revealedSpoilers = [] }
+        // Comparing attributed text is not free; it only matters while a spoiler
+        // is revealed, to forget the reveal once other text is shown.
+        if !revealedSpoilers.isEmpty, original != given { revealedSpoilers = [] }
+        original = given
         let text = Spoilers.revealing(revealedSpoilers, in: given)
         let timing = RenderProfile.start()
         defer { RenderProfile.finish("textShow", timing) }

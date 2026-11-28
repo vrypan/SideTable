@@ -750,7 +750,18 @@ final class AppModel {
         server.profile.savedAccounts.filter { credentials.read(endpoint: server.profile.address, account: $0) != nil }
     }
 
+    /// The sidebar's saved room order and open rooms, as "server ID/room ID" lines.
+    static let sidebarStateKeys = ["sidebar.expandedRooms", "sidebar.roomOrder"]
+    /// Drops a removed server's lines, which nothing would read again.
+    static func forgetSidebarState(server: UUID, defaults: UserDefaults = .standard) {
+        let prefix = server.uuidString + "/"
+        for key in sidebarStateKeys {
+            guard let lines = defaults.string(forKey: key), lines.contains(prefix) else { continue }
+            defaults.set(lines.split(separator: "\n").filter { !$0.hasPrefix(prefix) }.joined(separator: "\n"), forKey: key)
+        }
+    }
     func remove(_ server: ServerModel) {
+        if !preview { Self.forgetSidebarState(server: server.id) }
         for account in Set(server.profile.savedAccounts + [server.profile.accountID].compactMap { $0 }) {
             do { try credentials.delete(endpoint: server.profile.address, account: account) }
             catch { globalError = "Could not remove the saved credential: \(error.localizedDescription)" }

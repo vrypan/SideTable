@@ -63,6 +63,8 @@ struct SidebarView: View {
                 }
                 let topLevel = server.rooms.filter { $0.string("parent_room_id") == nil }
                 let privateRooms = ordered(topLevel.filter { $0.bool("private") }.compactMap { $0.string("room_id") }, server: server)
+                // Parsed once per render, not once per row.
+                let expandedRooms = expandedRooms
                 ScrollView {
                     VStack(spacing: 8) {
                         Button { model.showJump = true } label: {
@@ -82,7 +84,7 @@ struct SidebarView: View {
                         SidebarCardSection(title: "Rooms", total: unreadTotal(rooms, server: server), collapsed: $roomsCollapsed,
                                            identifier: "rooms") {
                             ForEach(Array(rooms.enumerated()), id: \.element) { index, id in
-                                sidebarRoom(id, server: server, first: index == 0, list: rooms)
+                                sidebarRoom(id, server: server, first: index == 0, list: rooms, expandedRooms: expandedRooms)
                             }
                         } accessory: {
                             if server.snapshot.supports("rooms") {
@@ -109,7 +111,7 @@ struct SidebarView: View {
                                        collapsed: $privateRoomsCollapsed, identifier: "privateRooms") {
                         let rows = VStack(spacing: 0) {
                             ForEach(Array(privateRooms.enumerated()), id: \.element) { index, id in
-                                sidebarRoom(id, server: server, first: index == 0, list: privateRooms)
+                                sidebarRoom(id, server: server, first: index == 0, list: privateRooms, expandedRooms: expandedRooms)
                             }
                         }
                         if privateRooms.count > 6 { ScrollView { rows }.frame(height: 228) } else { rows }
@@ -157,10 +159,9 @@ struct SidebarView: View {
     }
     /// A card's total: its rooms' unread messages and their threads'.
     private func unreadTotal(_ rooms: [String], server: ServerModel) -> Int {
-        let ids = Set(rooms)
-        let threads = server.snapshot.store.rooms.values.filter { ids.contains($0.string("parent_room_id") ?? "") }
-            .compactMap { $0.string("room_id") }
-        return (rooms + threads).reduce(0) { $0 + (server.unread[$1] ?? 0) }
+        rooms.reduce(0) { total, room in
+            server.threadIDs(of: room).reduce(total + (server.unread[room] ?? 0)) { $0 + (server.unread[$1] ?? 0) }
+        }
     }
     /// Where a dragged room will land, as in Finder's sidebar.
     private var insertionLine: some View {
@@ -171,13 +172,9 @@ struct SidebarView: View {
         .padding(.leading, SidebarCard.padding).padding(.trailing, SidebarCard.padding)
         .frame(height: 6).allowsHitTesting(false)
     }
-    /// A room's threads, by ID; the threads view builds their summaries.
-    private func threadIDs(_ room: String, server: ServerModel) -> [String] {
-        server.snapshot.store.rooms.values.filter { $0.string("parent_room_id") == room }.compactMap { $0.string("room_id") }
-    }
-    @ViewBuilder private func sidebarRoom(_ id: String, server: ServerModel, first: Bool, list: [String]) -> some View {
+    @ViewBuilder private func sidebarRoom(_ id: String, server: ServerModel, first: Bool, list: [String], expandedRooms: Set<String>) -> some View {
         let room = server.snapshot.store.rooms[id] ?? [:]
-        let threads = threadIDs(id, server: server)
+        let threads = server.threadIDs(of: id)
         let expanded = !threads.isEmpty && expandedRooms.contains(expansionKey(id, server: server))
         let active = model.activePanel?.serverID == server.id ? model.activePanel?.room : nil
         // A thread open inside a folded room selects the room's row instead.

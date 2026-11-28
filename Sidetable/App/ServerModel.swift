@@ -70,6 +70,7 @@ final class ServerModel: Identifiable {
         var referenceNames: [String: String]?
         var titles: [String: String] = [:]
         var suggestions: [String: [ComposerSuggestion]] = [:]
+        var threads: [String: [String]]?
     }
     /// Callers still observe the snapshot, so they update when it changes.
     private func currentDerived() -> Derived {
@@ -91,6 +92,18 @@ final class ServerModel: Identifiable {
             .map(\.1)
         derived.rooms = rooms
         return rooms
+    }
+    /// A room's threads, by ID. Built once per snapshot: the sidebar asks for
+    /// every room on each render.
+    func threadIDs(of room: String) -> [String] {
+        if let threads = currentDerived().threads { return threads[room] ?? [] }
+        var threads: [String: [String]] = [:]
+        for record in snapshot.store.rooms.values {
+            guard let parent = record.string("parent_room_id"), let id = record.string("room_id") else { continue }
+            threads[parent, default: []].append(id)
+        }
+        derived.threads = threads
+        return threads[room] ?? []
     }
     var composerReferenceNames: [String: String] {
         if let names = currentDerived().referenceNames { return names }
