@@ -13,7 +13,7 @@
 
 ### Changed
 
-- Group the sidebar's rooms in Scotty-style cards: **Rooms**, **Threads in** the open room, and **Private Rooms** pinned at the bottom above the account. Cards fold and unfold, show their unread totals on the side, and outline the selected conversation. Choosing a room no longer moves the rows around it. Browsing and creating rooms moved to a **+** menu on the Rooms heading.
+- Group the sidebar's rooms in Scotty-style cards: **Rooms**, and **Private Rooms** pinned at the bottom above the account. Cards fold and unfold, show their unread totals on the side, and outline the selected conversation. Each room's threads open and close with their own chevron, remembered across launches, instead of following the selection, and a room's unread count includes its threads'. Drag rooms to reorder them. Browsing and creating rooms moved to a **+** menu on the Rooms heading.
 - Show reactions in the order in which they first appeared on a message, rather than sorted. A reaction keeps its place when people remove and add it again.
 - Browser sign-in uses the v10 OAuth 2.1 flow with PKCE, which current servers require. The sign-in page returns to SideTable with a single-use code that also works after a reconnect. The code-entry fallback is gone, and browser sign-in is offered only on v10 servers.
 

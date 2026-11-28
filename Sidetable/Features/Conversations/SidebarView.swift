@@ -1,4 +1,5 @@
 import SwiftUI
+import UniformTypeIdentifiers
 import AppKit
 import ApronCore
 
@@ -13,7 +14,48 @@ struct SidebarView: View {
     @Environment(\.openSettings) private var openSettings
     @AppStorage("sidebar.roomsCollapsed") private var roomsCollapsed = false
     @AppStorage("sidebar.privateRoomsCollapsed") private var privateRoomsCollapsed = false
-    @AppStorage("sidebar.threadsCollapsed") private var threadsCollapsed = false
+    /// Rooms whose threads are shown, as "server ID/room ID", kept across launches.
+    @AppStorage("sidebar.expandedRooms") private var expandedRoomsStorage = ""
+    /// The user's room order, as "server ID/room ID" lines, kept across launches.
+    @AppStorage("sidebar.roomOrder") private var roomOrderStorage = ""
+    /// The row a dragged room would take the place of.
+    @State private var dropTarget: String?
+    private var expandedRooms: Set<String> { Set(expandedRoomsStorage.split(separator: "\n").map(String.init)) }
+    private func expansionKey(_ room: String, server: ServerModel) -> String { server.id.uuidString + "/" + room }
+    /// Rooms in the user's order; rooms never moved keep the server's order, after them.
+    private func ordered(_ rooms: [String], server: ServerModel) -> [String] {
+        let prefix = server.id.uuidString + "/"
+        var rank: [String: Int] = [:]
+        for (index, line) in roomOrderStorage.split(separator: "\n").enumerated() where line.hasPrefix(prefix) {
+            rank[String(line.dropFirst(prefix.count))] = rank[String(line.dropFirst(prefix.count))] ?? index
+        }
+        return rooms.enumerated().sorted { (rank[$0.element] ?? .max, $0.offset) < (rank[$1.element] ?? .max, $1.offset) }.map(\.element)
+    }
+    /// Moves a dropped room into `target`'s place within one card's list, as
+    /// list reordering does: after it when moving down, before it when moving up.
+    static func moving(_ room: String, to target: String, in list: [String]) -> [String]? {
+        guard room != target, let from = list.firstIndex(of: room), let to = list.firstIndex(of: target) else { return nil }
+        var rooms = list
+        rooms.remove(at: from)
+        rooms.insert(room, at: to)
+        return rooms
+    }
+    private func move(_ room: String, to target: String, in list: [String], server: ServerModel) {
+        guard let rooms = Self.moving(room, to: target, in: list) else { return }
+        // This card's rooms take their new order; other servers' and cards' entries stay.
+        let prefix = server.id.uuidString + "/"
+        let moved = Set(list)
+        let kept = roomOrderStorage.split(separator: "\n").map(String.init).filter {
+            !($0.hasPrefix(prefix) && moved.contains(String($0.dropFirst(prefix.count))))
+        }
+        roomOrderStorage = (kept + rooms.map { prefix + $0 }).joined(separator: "\n")
+    }
+    private func toggleThreads(_ room: String, server: ServerModel) {
+        var rooms = expandedRooms
+        let key = expansionKey(room, server: server)
+        if rooms.contains(key) { rooms.remove(key) } else { rooms.insert(key) }
+        expandedRoomsStorage = rooms.sorted().joined(separator: "\n")
+    }
     /// Right-click on the server header: switch servers and manage the current one.
     @ViewBuilder private var serverHeaderMenu: some View {
         ForEach(model.servers) { server in
@@ -66,7 +108,7 @@ struct SidebarView: View {
                     Button("Sign In…") { model.showServerSignIn = true }.padding(8)
                 }
                 let topLevel = server.rooms.filter { $0.string("parent_room_id") == nil }
-                let privateRooms = topLevel.filter { $0.bool("private") }.compactMap { $0.string("room_id") }
+                let privateRooms = ordered(topLevel.filter { $0.bool("private") }.compactMap { $0.string("room_id") }, server: server)
                 ScrollView {
                     VStack(spacing: 8) {
                         Button { model.showJump = true } label: {
@@ -82,11 +124,11 @@ struct SidebarView: View {
                         }
                         .buttonStyle(.plain).padding(.horizontal, SidebarCard.inset)
                         .help("Jump to conversation (⌘K)")
-                        let rooms = topLevel.filter { !$0.bool("private") }.compactMap { $0.string("room_id") }
+                        let rooms = ordered(topLevel.filter { !$0.bool("private") }.compactMap { $0.string("room_id") }, server: server)
                         SidebarCardSection(title: "Rooms", total: unreadTotal(rooms, server: server), collapsed: $roomsCollapsed,
                                            identifier: "rooms") {
                             ForEach(Array(rooms.enumerated()), id: \.element) { index, id in
-                                sidebarRoom(id, server: server, first: index == 0)
+                                sidebarRoom(id, server: server, first: index == 0, list: rooms)
                             }
                         } accessory: {
                             if server.snapshot.supports("rooms") {
@@ -99,21 +141,6 @@ struct SidebarView: View {
                                     .accessibilityLabel("Room actions")
                             }
                         }
-                        // The open room's threads have a card of their own, below the
-                        // rooms, so choosing another room never moves the room rows.
-                        if let parent = server.selectedRoom {
-                            // Only IDs here; the threads view builds the summaries.
-                            let threads = server.snapshot.store.rooms.values
-                                .filter { $0.string("parent_room_id") == parent }.compactMap { $0.string("room_id") }
-                            if !threads.isEmpty {
-                                SidebarCardSection(title: "Threads in " + server.title(parent),
-                                                   total: threads.reduce(0) { $0 + (server.unread[$1] ?? 0) },
-                                                   collapsed: $threadsCollapsed, identifier: "threads") {
-                                    SidebarThreadsView(model: model, server: server, parent: parent)
-                                        .id(server.id.uuidString + "/" + server.account + "/" + parent)
-                                }
-                            }
-                        }
                     }
                     .padding(.vertical, 10)
                 }
@@ -124,7 +151,7 @@ struct SidebarView: View {
                                        collapsed: $privateRoomsCollapsed, identifier: "privateRooms") {
                         let rows = VStack(spacing: 0) {
                             ForEach(Array(privateRooms.enumerated()), id: \.element) { index, id in
-                                sidebarRoom(id, server: server, first: index == 0)
+                                sidebarRoom(id, server: server, first: index == 0, list: privateRooms)
                             }
                         }
                         if privateRooms.count > 6 { ScrollView { rows }.frame(height: 228) } else { rows }
@@ -178,34 +205,96 @@ struct SidebarView: View {
             .compactMap { $0.string("room_id") }
         return (rooms + threads).reduce(0) { $0 + (server.unread[$1] ?? 0) }
     }
-    @ViewBuilder private func sidebarRoom(_ id: String, server: ServerModel, first: Bool) -> some View {
+    /// A room's threads, by ID; the threads view builds their summaries.
+    private func threadIDs(_ room: String, server: ServerModel) -> [String] {
+        server.snapshot.store.rooms.values.filter { $0.string("parent_room_id") == room }.compactMap { $0.string("room_id") }
+    }
+    @ViewBuilder private func sidebarRoom(_ id: String, server: ServerModel, first: Bool, list: [String]) -> some View {
         let room = server.snapshot.store.rooms[id] ?? [:]
-        let selected = model.activePanel?.serverID == server.id && model.activePanel?.room == id
+        let threads = threadIDs(id, server: server)
+        let expanded = !threads.isEmpty && expandedRooms.contains(expansionKey(id, server: server))
+        let active = model.activePanel?.serverID == server.id ? model.activePanel?.room : nil
+        // A thread open inside a folded room selects the room's row instead.
+        let selected = active == id || (!expanded && active.map(threads.contains) == true)
+        let unread = (server.unread[id] ?? 0) + threads.reduce(0) { $0 + (server.unread[$1] ?? 0) }
         SidebarCardRow(selected: selected, divider: !first) {
-            Button {
-                model.selectRoom(id, server: server)
-            } label: { roomRow(room, server: server).contentShape(Rectangle()) }
+            HStack(spacing: 8) {
+                Button {
+                    model.selectRoom(id, server: server)
+                } label: {
+                    HStack(spacing: 8) {
+                        Image(systemName: room.bool("private") ? "lock" : "number").foregroundStyle(.secondary).frame(width: SidebarCard.iconWidth)
+                        if let participants = server.participants(id) {
+                            ParticipantAvatars(participants: participants, server: server)
+                        }
+                        Text(userText: server.title(id)).lineLimit(1).fontWeight(unread > 0 ? .semibold : .regular)
+                        Spacer(minLength: 4)
+                    }.contentShape(Rectangle())
+                }
                 .buttonStyle(.plain).accessibilityIdentifier("sidebarRoom-" + id)
-                .accessibilityValue("\(server.unread[id] ?? 0) unread")
+                .accessibilityValue("\(unread) unread")
+                RoomMuteIndicator(snapshot: server.snapshot, room: id)
+                if !threads.isEmpty {
+                    // Only this opens or closes the room's threads; selecting never does.
+                    Button { withAnimation(.easeInOut(duration: 0.2)) { toggleThreads(id, server: server) } } label: {
+                        HStack(spacing: 3) {
+                            Text(String(threads.count)).font(.system(size: 11).monospacedDigit())
+                            Image(systemName: "chevron.right").font(.system(size: 9, weight: .semibold))
+                                .rotationEffect(.degrees(expanded ? 90 : 0))
+                        }
+                        .foregroundStyle(.secondary).padding(.horizontal, 4).frame(minHeight: 18).contentShape(Rectangle())
+                    }
+                    .buttonStyle(.plain)
+                    .help(expanded ? "Hide threads" : "Show \(threads.count) \(threads.count == 1 ? "thread" : "threads")")
+                    .accessibilityLabel(expanded ? "Hide threads" : "Show threads")
+                    .accessibilityValue("\(threads.count) threads")
+                    .accessibilityIdentifier("roomThreads-" + id)
+                }
+                if unread > 0 {
+                    SidebarCountBadge(count: unread, color: .accentColor).accessibilityIdentifier("unreadBadge-" + id)
+                }
+            }
         }
         .modifier(RoomContextMenu(model: model, server: server, room: id, isThread: false))
-    }
-    private func roomRow(_ room: JSONObject, server: ServerModel) -> some View {
-        let id = room.string("room_id") ?? ""
-        let unread = server.unread[id] ?? 0
-        return HStack(spacing: 8) {
-            Image(systemName: room.bool("private") ? "lock" : "number").foregroundStyle(.secondary).frame(width: SidebarCard.iconWidth)
-            if let participants = server.participants(id) {
-                ParticipantAvatars(participants: participants, server: server)
-            }
-            Text(userText: server.title(id)).lineLimit(1).fontWeight(unread > 0 ? .semibold : .regular)
-            Spacer(minLength: 4)
-            RoomMuteIndicator(snapshot: server.snapshot, room: id)
-            if unread > 0 {
-                SidebarCountBadge(count: unread, color: .accentColor).accessibilityIdentifier("unreadBadge-" + id)
+        // Drag a room onto another to reorder its card; a line shows where it lands.
+        .draggable(SidebarRoomDrag(server: server.id.uuidString, room: id)) {
+            Label(server.title(id), systemImage: room.bool("private") ? "lock" : "number")
+                .padding(6).background(.regularMaterial, in: RoundedRectangle(cornerRadius: 6))
+        }
+        .dropDestination(for: SidebarRoomDrag.self) { items, _ in
+            defer { dropTarget = nil }
+            guard let item = items.first, item.server == server.id.uuidString, list.contains(item.room) else { return false }
+            withAnimation(.easeInOut(duration: 0.2)) { move(item.room, to: id, in: list, server: server) }
+            return true
+        } isTargeted: { targeted in
+            if targeted { dropTarget = id } else if dropTarget == id { dropTarget = nil }
+        }
+        .overlay {
+            if dropTarget == id {
+                RoundedRectangle(cornerRadius: SidebarCard.radius - 1, style: .continuous)
+                    .strokeBorder(Color.accentColor, style: StrokeStyle(lineWidth: 1.5, dash: [4, 3]))
+                    .allowsHitTesting(false)
             }
         }
+        if expanded {
+            SidebarThreadsView(model: model, server: server, parent: id)
+                .id(server.id.uuidString + "/" + server.account + "/" + id)
+        }
     }
+}
+
+/// A room dragged within the sidebar, to reorder it.
+struct SidebarRoomDrag: Codable, Transferable {
+    let server: String
+    let room: String
+    static var transferRepresentation: some TransferRepresentation {
+        CodableRepresentation(contentType: .sidetableRoom)
+    }
+}
+
+extension UTType {
+    /// Private to the app: a room row being reordered.
+    static let sidetableRoom = UTType(exportedAs: "chat.sidetable.mac.room")
 }
 
 /// Scotty's sidebar cards: a faint fill without a border, like a group in

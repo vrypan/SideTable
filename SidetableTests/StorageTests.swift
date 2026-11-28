@@ -378,3 +378,11 @@ import ApronCore
     let reopened = AppModel(storage: storage, connectOnLaunch: false, credentials: credentials)
     #expect(reopened.servers.first { $0.id == profile.id }?.error == nil)
 }
+
+@MainActor @Test func draggedRoomsTakeTheTargetsPlace() {
+    let list = ["a", "b", "c", "d"]
+    #expect(SidebarView.moving("a", to: "c", in: list) == ["b", "c", "a", "d"])
+    #expect(SidebarView.moving("d", to: "b", in: list) == ["a", "d", "b", "c"])
+    #expect(SidebarView.moving("a", to: "a", in: list) == nil)
+    #expect(SidebarView.moving("x", to: "a", in: list) == nil)
+}

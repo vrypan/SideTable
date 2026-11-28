@@ -67,6 +67,10 @@ targets:
             CFBundleTypeRole: Viewer
             CFBundleURLSchemes: [chat.sidetable.mac]
         LSApplicationCategoryType: public.app-category.social-networking
+        UTExportedTypeDeclarations:
+          - UTTypeIdentifier: chat.sidetable.mac.room
+            UTTypeDescription: SideTable room
+            UTTypeConformsTo: [public.data]
         NSHumanReadableCopyright: SideTable contributors
         NSAppTransportSecurity:
           NSAllowsLocalNetworking: true

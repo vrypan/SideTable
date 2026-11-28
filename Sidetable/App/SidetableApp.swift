@@ -156,6 +156,11 @@ final class AppDelegate: NSObject, NSApplicationDelegate, UNUserNotificationCent
             if ProcessInfo.processInfo.arguments.contains("--preview-cooldown"), let server = previewModel.current {
                 server.snapshot.requestCooldowns = [RequestCooldown(scope: .write, retryAt: Date().addingTimeInterval(45))]
             }
+            if ProcessInfo.processInfo.arguments.contains("--preview-expanded-threads"), let server = previewModel.current {
+                // The registration domain is not saved, so previews never change real settings.
+                UserDefaults.standard.register(defaults: ["sidebar.expandedRooms": server.id.uuidString + "/general"])
+                server.unread["release"] = 1
+            }
             if ProcessInfo.processInfo.arguments.contains("--preview-rich-composer"), let server = previewModel.current {
                 previewModel.setDraft(SavedDraft(text: "Hi @maya, let’s discuss **the release** in #release.\nBring *ideas* and `code samples`."), server: server, room: "general")
             }

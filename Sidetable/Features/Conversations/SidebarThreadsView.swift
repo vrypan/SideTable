@@ -60,7 +60,7 @@ struct SidebarThreadsView: View {
             SidebarThread.entries(store: server.snapshot.store, parent: parent, unread: server.unread)
         }
         let groups = SidebarThread.groups(entries, selected: selected)
-        ForEach(Array(groups.recent.enumerated()), id: \.element.id) { index, thread in row(thread, first: index == 0) }
+        ForEach(groups.recent) { thread in row(thread) }
         if !groups.older.isEmpty {
             // A sidebar DisclosureGroup outdents its chevron to the list edge;
             // this toggle stays in the thread column with the rows it reveals.
@@ -79,13 +79,13 @@ struct SidebarThreadsView: View {
             .accessibilityIdentifier("olderThreads-" + parent)
             .accessibilityValue(showOlder ? "Expanded" : "Collapsed")
             if showOlder {
-                ForEach(groups.older) { thread in row(thread, first: false) }
+                ForEach(groups.older) { thread in row(thread) }
             }
         }
     }
 
-    private func row(_ thread: SidebarThread, first: Bool) -> some View {
-        SidebarCardRow(selected: selected == thread.id, divider: !first, indent: SidebarCard.textInset - SidebarCard.padding) {
+    private func row(_ thread: SidebarThread) -> some View {
+        SidebarCardRow(selected: selected == thread.id, divider: true, indent: SidebarCard.textInset - SidebarCard.padding) {
         Button {
             model.selectRoom(thread.id, server: server, asThread: true)
         } label: {
@@ -93,9 +93,6 @@ struct SidebarThreadsView: View {
                 HStack(spacing: 6) {
                     Text(userText: thread.title).font(.callout.weight(thread.unread > 0 || selected == thread.id ? .semibold : .regular))
                         .lineLimit(1).frame(maxWidth: .infinity, alignment: .leading)
-                    if thread.unread > 0 {
-                        SidebarCountBadge(count: thread.unread, color: .accentColor)
-                    }
                     if thread.activity > 0 {
                         TimelineView(.periodic(from: .now, by: 60)) { context in
                             let minutes = max(0, Int(context.date.timeIntervalSince1970 / 60 - Double(thread.activity) / 60_000))
@@ -105,6 +102,9 @@ struct SidebarThreadsView: View {
                         .help("Latest known thread activity")
                     }
                     RoomMuteIndicator(snapshot: server.snapshot, room: thread.id, parent: parent)
+                    if thread.unread > 0 {
+                        SidebarCountBadge(count: thread.unread, color: .accentColor)
+                    }
                 }
                 if !thread.summary.isEmpty {
                     Text(userText: thread.summary).font(.caption).foregroundStyle(.secondary).lineLimit(1)
