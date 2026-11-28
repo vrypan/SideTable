@@ -95,6 +95,8 @@ struct ConversationView: View {
         .fileImporter(isPresented: $composerState.showFilePicker, allowedContentTypes: [.item], allowsMultipleSelection: true) { result in
             do { stageFiles(try result.get().map { StagedFile(url: $0) }) }
             catch { server.error = error.localizedDescription }
+            // Return to the draft, so a command's completion shows the file it now has.
+            composerState.focusRequest = UUID()
         }
         // The whole panel accepts dropped files and images; the composer's text
         // view handles drops onto itself the same way it handles paste.
@@ -417,8 +419,12 @@ struct ConversationView: View {
             }), placeholder: server.snapshot.readOnly ? (server.snapshot.supports("command") ? "Enter a /command…" : "This account cannot post in this room") : "Message \(server.title(room))…", enabled: server.snapshot.phase == .ready && (!server.snapshot.readOnly || server.snapshot.supports("command")) && (!model.preview || ProcessInfo.processInfo.arguments.contains("--preview-composer")),
                 candidates: composerSuggestions,
                 commands: CommandContext(commands: server.commands, replying: model.draft(server, room: room).replyTo != nil,
-                                         attachments: !(server.files[room] ?? []).isEmpty),
+                                         files: (server.files[room] ?? []).map(\.name)),
                 attach: server.snapshot.supports("embed:upload") && !model.preview ? { composerState.showFilePicker = true } : nil,
+                detach: { index in
+                    guard server.files[room]?.indices.contains(index) == true else { return }
+                    server.files[room]?.remove(at: index)
+                },
                 insertion: composerState.insertion, referenceNames: server.composerReferenceNames, contextID: server.id.uuidString + "/" + server.account + "/" + room, autofocus: composerState.restoreFocus, focusRequest: composerState.focusRequest,
                 acceptsAttachments: server.snapshot.supports("embed:upload"),
                 pasteFiles: { stageFiles($0) },

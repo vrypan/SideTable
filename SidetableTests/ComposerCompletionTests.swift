@@ -384,7 +384,7 @@ import ApronCore
     let adding = CommandContext(commands: commands.map { $0.name == "emoji add" ? avatar : $0 })
     let needsFile = try state("/emoji add ", adding)
     #expect(CommandCompletion.needsAttachment(needsFile, context: adding))
-    var attached = adding; attached.attachments = true
+    var attached = adding; attached.files = ["party.png"]
     #expect(!CommandCompletion.needsAttachment(needsFile, context: attached))
     #expect(!CommandCompletion.needsAttachment(try state("/emoji ", adding), context: adding))
     #expect(CommandCompletion.needs(commands[4], context: context, line: "/kick @ada").map(\.met) == [true])

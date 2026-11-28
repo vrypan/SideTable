@@ -182,10 +182,11 @@ final class AppDelegate: NSObject, NSApplicationDelegate, UNUserNotificationCent
             } else if let index = ProcessInfo.processInfo.arguments.firstIndex(of: "--preview-command-line"),
                       ProcessInfo.processInfo.arguments.count > index + 1, let server = previewModel.current {
                 let line = ProcessInfo.processInfo.arguments[index + 1]
-                let context = CommandContext(commands: PreviewData.commands)
+                var context = CommandContext(commands: PreviewData.commands)
+                if ProcessInfo.processInfo.arguments.contains("--preview-command-file") { context.files = ["new-avatar.png"] }
                 let state = CommandCompletion.state(line: line, context: context, members: server.composerSuggestions(room: "general"))
                 root = AnyView(VStack {
-                    if let state { CommandCompletionView(state: state, selected: max(0, state.items.count - 1), context: context, line: line, maxListHeight: 560, attach: {}) { _ in } }
+                    if let state { CommandCompletionView(state: state, selected: max(0, state.items.count - 1), context: context, line: line, maxListHeight: 560, attach: {}, detach: { _ in }) { _ in } }
                 }.padding(40))
             } else if ProcessInfo.processInfo.arguments.contains("--preview-emoji-picker"), let server = previewModel.current {
                 root = AnyView(EmojiPicker(store: server.emojis, favoriteScope: "preview") { _, _ in })

@@ -47,7 +47,9 @@ struct ServerCommand: Equatable, Sendable {
 struct CommandContext: Equatable {
     var commands: [ServerCommand] = []
     var replying = false
-    var attachments = false
+    /// Names of the files staged with the draft.
+    var files: [String] = []
+    var attachments: Bool { !files.isEmpty }
 }
 
 /// Shell-like completion of a message's first line when it starts with `/`.

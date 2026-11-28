@@ -10,6 +10,8 @@ struct NativeComposer: NSViewRepresentable {
     var commands = CommandContext()
     /// Opens the file chooser, where the conversation accepts attachments.
     var attach: (() -> Void)? = nil
+    /// Removes the staged file at an index of `commands.files`.
+    var detach: ((Int) -> Void)? = nil
     var insertion: ComposerInsertion?
     var referenceNames: [String: String] = [:]
     var markdown = true
@@ -38,7 +40,7 @@ struct NativeComposer: NSViewRepresentable {
         editor.returnSends = returnSends
         editor.focusOnAttach = autofocus
         editor.delegate = context.coordinator
-        editor.candidates = candidates; editor.commands = commands; editor.attach = attach
+        editor.candidates = candidates; editor.commands = commands; editor.attach = attach; editor.detach = detach
         editor.acceptsAttachments = acceptsAttachments; editor.pasteFiles = pasteFiles; editor.pasteError = pasteError
         editor.focused = focused
         editor.send = send; editor.placeholder = placeholder
@@ -54,7 +56,7 @@ struct NativeComposer: NSViewRepresentable {
         editor.configurePresentation(names: referenceNames, markdown: markdown)
         editor.setSource(text)
         editor.returnSends = returnSends
-        editor.candidates = candidates; editor.commands = commands; editor.attach = attach
+        editor.candidates = candidates; editor.commands = commands; editor.attach = attach; editor.detach = detach
         editor.acceptsAttachments = acceptsAttachments; editor.pasteFiles = pasteFiles; editor.pasteError = pasteError
         editor.focused = focused
         editor.isEditable = enabled; editor.send = send; editor.placeholder = placeholder; editor.needsDisplay = true
@@ -216,6 +218,7 @@ final class ComposerTextView: NSTextView {
         didSet { if commands != oldValue { refreshCompletions() } }
     }
     var attach: (() -> Void)?
+    var detach: ((Int) -> Void)?
     /// Shell-like command completion, while the first line is a command.
     private var commandState: CommandCompletion.State?
     private var commandDismissed = false
@@ -237,7 +240,11 @@ final class ComposerTextView: NSTextView {
     var focused: (() -> Void)?
     override func becomeFirstResponder() -> Bool {
         let result = super.becomeFirstResponder()
-        if result { focused?() }
+        if result {
+            focused?()
+            // Coming back from the file chooser: show the command's completion again.
+            DispatchQueue.main.async { [weak self] in self?.refreshCompletions() }
+        }
         return result
     }
     var send: (() -> Void)?
@@ -440,7 +447,7 @@ final class ComposerTextView: NSTextView {
         let room = screen.maxY - (start.maxY + 6) - CommandCompletionView.chromeHeight
         let host = NSHostingView(rootView: CommandCompletionView(state: state, selected: selectedSuggestion, context: commands, line: line,
                                                                  maxListHeight: max(CommandCompletionView.minimumListHeight, room),
-                                                                 attach: attach) { [weak self] in
+                                                                 attach: attach, detach: detach) { [weak self] in
             self?.chooseCommand($0)
         })
         panel.contentView = host
@@ -506,6 +513,7 @@ struct CommandCompletionView: View {
     let line: String
     var maxListHeight: CGFloat = 480
     var attach: (() -> Void)? = nil
+    var detach: ((Int) -> Void)? = nil
     let choose: (Int) -> Void
 
     /// Breadcrumb, usage strip, key legend and dividers, around the list.
@@ -640,9 +648,27 @@ struct CommandCompletionView: View {
             if state.items.isEmpty, let description = command.description {
                 Text(description).font(.system(size: 12)).foregroundStyle(.secondary).lineLimit(2)
             }
-            if !needs.isEmpty {
+            if command.uses.contains("body.embeds"), !context.files.isEmpty {
+                // The files this command will send, which the popover otherwise covers.
                 HStack(spacing: 6) {
-                    ForEach(needs, id: \.field) { need in
+                    ForEach(Array(context.files.enumerated()), id: \.offset) { index, name in
+                        HStack(spacing: 5) {
+                            Image(systemName: "paperclip").font(.system(size: 10))
+                            Text(name).lineLimit(1).truncationMode(.middle)
+                            if let detach {
+                                Button { detach(index) } label: { Image(systemName: "xmark.circle.fill") }
+                                    .buttonStyle(.plain).foregroundStyle(.secondary).help("Remove " + name)
+                            }
+                        }
+                        .font(.system(size: 11.5)).padding(.horizontal, 7).padding(.vertical, 2)
+                        .background(Color.green.opacity(0.14), in: RoundedRectangle(cornerRadius: 5))
+                        .frame(maxWidth: 240, alignment: .leading)
+                    }
+                }
+            }
+            if !needs.filter({ !($0.field == "body.embeds" && $0.met) }).isEmpty {
+                HStack(spacing: 6) {
+                    ForEach(needs.filter { !($0.field == "body.embeds" && $0.met) }, id: \.field) { need in
                         if need.field == "body.embeds", !need.met, let attach {
                             // The one requirement the composer can meet from here.
                             Button(action: attach) {
