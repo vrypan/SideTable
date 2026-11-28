@@ -427,3 +427,13 @@ import ApronCore
     let removed = ServerModel(profile); removed.noticeDefaults = defaults
     #expect(!removed.isDismissed(notice("Welcome. Version 1", greeting: true)))
 }
+
+@Test func systemScopeFollowsTheSenderIdentity() {
+    func scope(_ user: String) -> SystemScope? { SystemScope(message: ["from": .object(["user_id": .string(user)])]) }
+    #expect(scope("~server") == .server && scope("~room") == .room && scope("~private") == .personal)
+    // People, and other system identities, are ordinary senders.
+    #expect(scope("ada") == nil && scope("~bot") == nil && SystemScope(message: [:]) == nil)
+    #expect(SystemScope.server.detail(server: "Studio", room: "General") == "Sent to everyone on Studio")
+    #expect(SystemScope.room.detail(server: "Studio", room: "General") == "Sent to everyone in General")
+    #expect(SystemScope.personal.detail(server: "Studio", room: nil, sender: "Studio") == "From Studio · not saved")
+}

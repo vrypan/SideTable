@@ -137,7 +137,7 @@ struct ContentView: View {
                     .font(.caption).foregroundStyle(.secondary).frame(maxWidth: .infinity).padding(6).background(.quaternary.opacity(0.3))
             }
             if let server = model.current {
-                ServerNoticesView(model: model, server: server)
+                if model.activePanel?.serverID != server.id { ServerNoticesView(model: model, server: server) }
                 if let until = server.snapshot.roomListingRetryAt {
                     TimelineView(.periodic(from: .now, by: 1)) { context in
                         if until > context.date {

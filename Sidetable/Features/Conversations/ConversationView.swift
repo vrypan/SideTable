@@ -154,7 +154,8 @@ struct ConversationView: View {
         let visibleIDs = Set(visibleMessages.compactMap { $0.string("message_id") })
         let firstUnread = searchText.isEmpty
             ? transcriptState.unreadBoundary?.firstUnread(in: messages, account: server.account) : nil
-        let notices = TranscriptNotices(server.snapshot.store.notices, room: room, messages: visibleMessages)
+        let notices = TranscriptNotices(server.snapshot.store.notices, room: room, messages: visibleMessages,
+                                        dismissed: { server.isDismissed($0) })
         let initialHistoryReady = server.snapshot.phase == .ready && !server.cached
             && !server.snapshot.recoveringRooms.contains(server.snapshot.historyKey(room)) && !messages.isEmpty
         return ScrollViewReader { proxy in
@@ -219,6 +220,9 @@ struct ConversationView: View {
                     }) { message in
                         DeliveryView(model: model, server: server, message: message)
                             .padding(.horizontal, 24).padding(.vertical, 10)
+                    }
+                    ForEach(notices.trailing) { notice in
+                        NoticeView(model: model, server: server, notice: notice) { server.dismiss(notice) }
                     }
                     // Include the trailing inset in the target so SwiftUI reaches
                     // the document's actual end without a native offset correction.

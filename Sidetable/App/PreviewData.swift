@@ -134,6 +134,11 @@ import AppKit
         }
         if ProcessInfo.processInfo.arguments.contains("--preview-server-notices") {
             server.snapshot.server["avatar"] = server.snapshot.store.users["ada"]?["avatar"]
+            for (id, sender, text) in [("1792348190000", "~server", "Maintenance at 17:00 UTC. Expect a short disconnect."),
+                                       ("1792348200000", "~room", "Poll closed: Tuesday wins, 7 votes to 4.")] {
+                server.snapshot.store.installMessage(["message_id": .string(id), "log_id": .string(id), "room_id": .string("general"),
+                    "from": .object(["user_id": .string(sender)]), "body": .object(["text": .string(text)])])
+            }
             server.snapshot.store.notices = [
                 Notice(record: ["room_id": .string("general"), "from": .object(["name": .string("Room settings")]),
                                 "body": .object(["format": .string("markdown"), "text": .string("This conversation is now **private**. Only invited members can join.")])], after: 1_792_348_180_000),

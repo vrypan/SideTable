@@ -144,16 +144,27 @@ private struct MessageRowContent: View, @MainActor Equatable {
     private var link: URL? { MessageLink.url(endpoint: server.profile.address, message: message, rooms: presentation.snapshot.store.rooms) }
     var body: some View {
         let _ = RenderProfile.count("rowBody")
+        // A server announcement or room notice says who it was sent to, in place
+        // of a sender, and stands on a tinted card.
+        let scope = SystemScope(message: message)
         HStack(alignment: .top, spacing: 12) {
-            UserProfileButton(model: model, server: server, recorded: sender, presentedName: profile.name, presentedAccount: presentation.account) {
-                AvatarView(name: profile.name, source: profile.avatar, endpoint: URL(string: server.profile.address), cache: server.avatars)
+            if let scope { SystemScopeIcon(scope: scope) } else {
+                UserProfileButton(model: model, server: server, recorded: sender, presentedName: profile.name, presentedAccount: presentation.account) {
+                    AvatarView(name: profile.name, source: profile.avatar, endpoint: URL(string: server.profile.address), cache: server.avatars)
+                }
             }
             VStack(alignment: .leading, spacing: 6) {
                 HStack(alignment: .firstTextBaseline, spacing: 8) {
-                    UserProfileButton(model: model, server: server, recorded: sender, presentedName: profile.name, presentedAccount: presentation.account) {
-                        Text(userText: profile.name).font(.callout.weight(.semibold))
+                    if let scope {
+                        SystemScopeLabel(scope: scope, detail: scope.detail(
+                            server: presentation.snapshot.server.string("title") ?? server.profile.address,
+                            room: message.string("room_id").map { server.title($0) }, sender: sender.string("name")))
+                    } else {
+                        UserProfileButton(model: model, server: server, recorded: sender, presentedName: profile.name, presentedAccount: presentation.account) {
+                            Text(userText: profile.name).font(.callout.weight(.semibold))
+                        }
                     }
-                    ForEach(profile.roles, id: \.self) { role in
+                    ForEach(scope == nil ? profile.roles : [], id: \.self) { role in
                         Text(userText: role).font(.caption2).padding(.horizontal, 4).overlay(RoundedRectangle(cornerRadius: 3).stroke(.quaternary))
                     }
                     if let time = message.logID("message_id") {
@@ -280,6 +291,7 @@ private struct MessageRowContent: View, @MainActor Equatable {
                 }
             }.frame(maxWidth: .infinity, alignment: .leading)
         }.padding(.horizontal, 24).padding(.vertical, 12)
+            .background { if let scope { SystemCardBackground(scope: scope).padding(.horizontal, 12).padding(.vertical, 3) } }
             .background(MessageMenuHighlightView(highlight: menuHighlight, actions: messageActions).accessibilityHidden(true))
             .contentShape(Rectangle())
             .accessibilityElement(children: .contain)
