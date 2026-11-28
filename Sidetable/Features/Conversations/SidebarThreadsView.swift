@@ -60,7 +60,7 @@ struct SidebarThreadsView: View {
             SidebarThread.entries(store: server.snapshot.store, parent: parent, unread: server.unread)
         }
         let groups = SidebarThread.groups(entries, selected: selected)
-        ForEach(groups.recent) { thread in row(thread) }
+        ForEach(Array(groups.recent.enumerated()), id: \.element.id) { index, thread in row(thread, first: index == 0) }
         if !groups.older.isEmpty {
             // A sidebar DisclosureGroup outdents its chevron to the list edge;
             // this toggle stays in the thread column with the rows it reveals.
@@ -79,13 +79,13 @@ struct SidebarThreadsView: View {
             .accessibilityIdentifier("olderThreads-" + parent)
             .accessibilityValue(showOlder ? "Expanded" : "Collapsed")
             if showOlder {
-                ForEach(groups.older) { thread in row(thread) }
+                ForEach(groups.older) { thread in row(thread, first: false) }
             }
         }
     }
 
-    private func row(_ thread: SidebarThread) -> some View {
-        SidebarCardRow(selected: selected == thread.id, divider: false, indent: SidebarCard.textInset - SidebarCard.padding) {
+    private func row(_ thread: SidebarThread, first: Bool) -> some View {
+        SidebarCardRow(selected: selected == thread.id, divider: !first, indent: SidebarCard.textInset - SidebarCard.padding) {
         Button {
             model.selectRoom(thread.id, server: server, asThread: true)
         } label: {

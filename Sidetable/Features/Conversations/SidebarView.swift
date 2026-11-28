@@ -13,6 +13,7 @@ struct SidebarView: View {
     @Environment(\.openSettings) private var openSettings
     @AppStorage("sidebar.roomsCollapsed") private var roomsCollapsed = false
     @AppStorage("sidebar.privateRoomsCollapsed") private var privateRoomsCollapsed = false
+    @AppStorage("sidebar.threadsCollapsed") private var threadsCollapsed = false
     /// Right-click on the server header: switch servers and manage the current one.
     @ViewBuilder private var serverHeaderMenu: some View {
         ForEach(model.servers) { server in
@@ -64,6 +65,8 @@ struct SidebarView: View {
                 if [.signIn, .authenticating].contains(server.snapshot.phase), !model.panels.isEmpty {
                     Button("Sign In…") { model.showServerSignIn = true }.padding(8)
                 }
+                let topLevel = server.rooms.filter { $0.string("parent_room_id") == nil }
+                let privateRooms = topLevel.filter { $0.bool("private") }.compactMap { $0.string("room_id") }
                 ScrollView {
                     VStack(spacing: 8) {
                         Button { model.showJump = true } label: {
@@ -79,9 +82,7 @@ struct SidebarView: View {
                         }
                         .buttonStyle(.plain).padding(.horizontal, SidebarCard.inset)
                         .help("Jump to conversation (⌘K)")
-                        let topLevel = server.rooms.filter { $0.string("parent_room_id") == nil }
                         let rooms = topLevel.filter { !$0.bool("private") }.compactMap { $0.string("room_id") }
-                        let privateRooms = topLevel.filter { $0.bool("private") }.compactMap { $0.string("room_id") }
                         SidebarCardSection(title: "Rooms", total: unreadTotal(rooms, server: server), collapsed: $roomsCollapsed,
                                            identifier: "rooms") {
                             ForEach(Array(rooms.enumerated()), id: \.element) { index, id in
@@ -98,16 +99,37 @@ struct SidebarView: View {
                                     .accessibilityLabel("Room actions")
                             }
                         }
-                        if !privateRooms.isEmpty {
-                            SidebarCardSection(title: "Private Rooms", total: unreadTotal(privateRooms, server: server),
-                                               collapsed: $privateRoomsCollapsed, identifier: "privateRooms") {
-                                ForEach(Array(privateRooms.enumerated()), id: \.element) { index, id in
-                                    sidebarRoom(id, server: server, first: index == 0)
+                        // The open room's threads have a card of their own, below the
+                        // rooms, so choosing another room never moves the room rows.
+                        if let parent = server.selectedRoom {
+                            // Only IDs here; the threads view builds the summaries.
+                            let threads = server.snapshot.store.rooms.values
+                                .filter { $0.string("parent_room_id") == parent }.compactMap { $0.string("room_id") }
+                            if !threads.isEmpty {
+                                SidebarCardSection(title: "Threads in " + server.title(parent),
+                                                   total: threads.reduce(0) { $0 + (server.unread[$1] ?? 0) },
+                                                   collapsed: $threadsCollapsed, identifier: "threads") {
+                                    SidebarThreadsView(model: model, server: server, parent: parent)
+                                        .id(server.id.uuidString + "/" + server.account + "/" + parent)
                                 }
                             }
                         }
                     }
                     .padding(.vertical, 10)
+                }
+                // Private rooms stay at the bottom, above the account, and scroll
+                // on their own when there are many.
+                if !privateRooms.isEmpty {
+                    SidebarCardSection(title: "Private Rooms", total: unreadTotal(privateRooms, server: server),
+                                       collapsed: $privateRoomsCollapsed, identifier: "privateRooms") {
+                        let rows = VStack(spacing: 0) {
+                            ForEach(Array(privateRooms.enumerated()), id: \.element) { index, id in
+                                sidebarRoom(id, server: server, first: index == 0)
+                            }
+                        }
+                        if privateRooms.count > 6 { ScrollView { rows }.frame(height: 228) } else { rows }
+                    }
+                    .padding(.bottom, 10)
                 }
                 Divider()
                 HStack(spacing: 10) {
@@ -167,10 +189,6 @@ struct SidebarView: View {
                 .accessibilityValue("\(server.unread[id] ?? 0) unread")
         }
         .modifier(RoomContextMenu(model: model, server: server, room: id, isThread: false))
-        if server.selectedRoom == id {
-            SidebarThreadsView(model: model, server: server, parent: id)
-                .id(server.id.uuidString + "/" + server.account + "/" + id)
-        }
     }
     private func roomRow(_ room: JSONObject, server: ServerModel) -> some View {
         let id = room.string("room_id") ?? ""
@@ -257,7 +275,7 @@ struct SidebarCardSection<Content: View, Accessory: View>: View {
                         Image(systemName: "chevron.right").font(.system(size: 10, weight: .semibold))
                             .rotationEffect(.degrees(collapsed ? 0 : 90)).foregroundStyle(.secondary)
                             .frame(width: SidebarCard.iconWidth)
-                        Text(title).font(.system(size: 13, weight: .semibold))
+                        Text(userText: title).font(.system(size: 13, weight: .semibold)).lineLimit(1)
                         Spacer(minLength: 0)
                     }
                     .frame(maxHeight: .infinity).contentShape(Rectangle())
