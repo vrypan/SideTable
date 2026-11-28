@@ -72,7 +72,7 @@ struct SidebarThreadsView: View {
                 }
                 .foregroundStyle(.secondary)
                 .frame(maxWidth: .infinity, alignment: .leading)
-                .padding(.leading, 12).padding(.vertical, 4)
+                .padding(.leading, SidebarCard.textInset).padding(.vertical, 5)
                 .contentShape(Rectangle())
             }
             .buttonStyle(.plain)
@@ -85,6 +85,7 @@ struct SidebarThreadsView: View {
     }
 
     private func row(_ thread: SidebarThread) -> some View {
+        SidebarCardRow(selected: selected == thread.id, divider: false, indent: SidebarCard.textInset - SidebarCard.padding) {
         Button {
             model.selectRoom(thread.id, server: server, asThread: true)
         } label: {
@@ -93,8 +94,7 @@ struct SidebarThreadsView: View {
                     Text(userText: thread.title).font(.callout.weight(thread.unread > 0 || selected == thread.id ? .semibold : .regular))
                         .lineLimit(1).frame(maxWidth: .infinity, alignment: .leading)
                     if thread.unread > 0 {
-                        Text(String(thread.unread)).font(.caption2.weight(.semibold))
-                            .padding(.horizontal, 5).background(.tint.opacity(0.13), in: Capsule())
+                        SidebarCountBadge(count: thread.unread, color: .accentColor)
                     }
                     if thread.activity > 0 {
                         TimelineView(.periodic(from: .now, by: 60)) { context in
@@ -111,13 +111,12 @@ struct SidebarThreadsView: View {
                 }
 
             }
-            .padding(.leading, 12).padding(.vertical, 4)
             .contentShape(Rectangle())
         }
         .buttonStyle(.plain)
         .accessibilityIdentifier("sidebarThread-" + thread.id)
         .accessibilityValue("\(thread.unread) unread")
-        .listRowBackground(selected == thread.id ? Color.accentColor.opacity(0.12) : Color.clear)
+        }
         .modifier(RoomContextMenu(model: model, server: server, room: thread.id, isThread: true))
     }
 }

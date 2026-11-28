@@ -36,7 +36,7 @@ Each conversation keeps its draft, reply target, and reading position. Cached me
 
 The conversation fills the space beside the two sidebars. The members sidebar can expand, collapse, and resize. Saved multi-panel layouts migrate to their last active conversation, falling back to the first valid conversation if necessary. Other rooms remain accessible from the rooms sidebar, with drafts and reading positions preserved. An explicitly empty saved layout still opens without a selected conversation.
 
-Threads in the sidebar are sorted by latest known activity. Rows show a thread description, or a loaded message excerpt when no description is available, plus activity age and unread count. The four most recent threads stay visible, along with selected and unread threads. Expand **Other threads** to see the rest.
+The rooms sidebar groups **Rooms** and **Private Rooms** in rounded cards, in the style of Scotty's sidebar. Click a card's heading to fold or unfold it; a folded card keeps its total of unread messages, threads included, on the side, and the choice is remembered. Rows show unread counts on the right, the selected conversation is outlined in the accent color, and the **+** on the Rooms heading browses or creates rooms. Threads in the sidebar are sorted by latest known activity. Rows show a thread description, or a loaded message excerpt when no description is available, plus activity age and unread count. The four most recent threads stay visible, along with selected and unread threads. Expand **Other threads** to see the rest.
 
 ## Room details and controls
 

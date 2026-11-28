@@ -13,6 +13,7 @@
 
 ### Changed
 
+- Group the sidebar's rooms in Scotty-style cards: **Rooms** and **Private Rooms** fold and unfold, show their unread totals on the side, and outline the selected conversation. Browsing and creating rooms moved to a **+** menu on the Rooms heading.
 - Show reactions in the order in which they first appeared on a message, rather than sorted. A reaction keeps its place when people remove and add it again.
 - Browser sign-in uses the v10 OAuth 2.1 flow with PKCE, which current servers require. The sign-in page returns to SideTable with a single-use code that also works after a reconnect. The code-entry fallback is gone, and browser sign-in is offered only on v10 servers.
 
