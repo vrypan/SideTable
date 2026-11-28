@@ -53,7 +53,13 @@ struct ContentView: View {
                     .frame(minWidth: 300, maxWidth: .infinity, maxHeight: .infinity)
                     .layoutPriority(1)
             }
+            // The window keeps its title for the Window menu and Mission Control;
+            // the bar shows the server and room as a path instead.
             .navigationTitle(model.conversationWindowTitle)
+            .background(HiddenWindowTitle())
+            .toolbar {
+                ToolbarItem(placement: .principal) { ServerTitleBar(model: model) }
+            }
         }
         .onAppear { model.ensureInitialPanel() }
         .sheet(isPresented: $model.showServerSignIn) {
@@ -146,4 +152,179 @@ struct ContentView: View {
             }
         }
     }
+}
+
+/// The conversation's titlebar: the current server, as a menu with its
+/// connection status, then the room, as a path. It stays when the sidebar
+/// is collapsed.
+struct ServerTitleBar: View {
+    @Bindable var model: AppModel
+    @Environment(\.openWindow) private var openWindow
+    @Environment(\.openSettings) private var openSettings
+    @State private var detailsServer: ServerModel?
+    @State private var removingServer: ServerModel?
+    @State private var hovered = false
+    @State private var anchor = MenuAnchor()
+
+    var body: some View {
+        HStack(spacing: 8) {
+            if let server = model.current {
+                Button { showMenu(server) } label: {
+                    HStack(spacing: 7) {
+                        AvatarView(name: server.displayTitle, size: 20, source: server.serverAvatar,
+                                   endpoint: URL(string: server.profile.address), cache: server.avatars)
+                            .overlay(alignment: .bottomTrailing) { ConnectionDot(phase: server.snapshot.phase).offset(x: 3, y: 3) }
+                        Text(userText: server.displayTitle).font(.system(size: 13, weight: .semibold)).lineLimit(1)
+                        Image(systemName: "chevron.down").font(.system(size: 8, weight: .bold)).foregroundStyle(.secondary)
+                    }
+                    .padding(.leading, 4).padding(.trailing, 7).padding(.vertical, 3)
+                    .background(hovered ? Color.primary.opacity(0.08) : .clear, in: RoundedRectangle(cornerRadius: 6))
+                    .background(MenuAnchorView(anchor: anchor))
+                    .contentShape(Rectangle())
+                }
+                .buttonStyle(.plain)
+                .onHover { hovered = $0 }
+                .help("\(server.displayTitle)\n\(server.profile.address)\n\(server.snapshot.phase.rawValue)")
+                .accessibilityLabel("Server: \(server.displayTitle), \(server.snapshot.phase.rawValue)")
+                .accessibilityHint("Shows servers and server actions")
+                .accessibilityIdentifier("serverMenu")
+                if server.snapshot.phase == .disconnected {
+                    Button("Reconnect") { Task { await server.session?.reconnect() } }
+                        .controlSize(.small).tint(.orange)
+                        .help("Connect to \(server.displayTitle) again")
+                }
+                if let parts = model.conversationTitleParts {
+                    Image(systemName: "chevron.right").font(.system(size: 9, weight: .semibold)).foregroundStyle(.tertiary)
+                    (Text(userText: parts.title).fontWeight(.semibold) + Text(" · " + parts.members).foregroundColor(.secondary))
+                        .font(.system(size: 13)).lineLimit(1).truncationMode(.tail)
+                        .layoutPriority(-1)
+                }
+            } else {
+                Text("SideTable").font(.system(size: 13, weight: .semibold))
+                Button("Add Server…") { model.showAddServer = true }.controlSize(.small)
+            }
+        }
+        .sheet(item: $detailsServer) { server in ServerDetailsView(model: model, server: server) }
+        .confirmationDialog("Remove \(removingServer?.displayTitle ?? "this server")?",
+                            isPresented: Binding(get: { removingServer != nil }, set: { if !$0 { removingServer = nil } })) {
+            Button("Remove Server", role: .destructive) { if let removingServer { model.remove(removingServer) }; removingServer = nil }
+        } message: {
+            Text("Its drafts, saved conversations, downloaded media, and saved sign-ins on this Mac are deleted.")
+        }
+    }
+
+    /// A native menu under the button: the server's address and status, the
+    /// servers to switch to, then this server's and the list's actions.
+    private func showMenu(_ server: ServerModel) {
+        let menu = NSMenu()
+        menu.autoenablesItems = false
+        let header = NSMenuItem()
+        let title = NSMutableAttributedString(string: UserText.clean(server.displayTitle) + "\n",
+            attributes: [.font: NSFont.systemFont(ofSize: 13, weight: .semibold)])
+        title.append(NSAttributedString(string: server.profile.address + "\n",
+            attributes: [.font: NSFont.monospacedSystemFont(ofSize: 11, weight: .regular), .foregroundColor: NSColor.secondaryLabelColor]))
+        let account = server.snapshot.you.string("user_id").map { " as @" + $0 } ?? ""
+        title.append(NSAttributedString(string: "● ", attributes: [.font: NSFont.systemFont(ofSize: 9), .foregroundColor: ConnectionDot.color(server.snapshot.phase)]))
+        title.append(NSAttributedString(string: server.snapshot.phase.rawValue + (server.snapshot.phase == .ready ? account : ""),
+            attributes: [.font: NSFont.systemFont(ofSize: 11), .foregroundColor: NSColor.secondaryLabelColor]))
+        header.attributedTitle = title
+        header.isEnabled = false
+        menu.addItem(header)
+        menu.addItem(.separator())
+        for (index, other) in model.servers.enumerated() {
+            let unread = other.unread.values.reduce(0, +)
+            let item = ClosureMenuItem(title: UserText.clean(other.displayTitle) + (unread > 0 ? "  ·  \(unread) unread" : "")) { [model] in
+                model.selectedServer = other.id
+            }
+            item.state = other.id == model.selectedServer ? .on : .off
+            if index < 9 { item.keyEquivalent = String(index + 1); item.keyEquivalentModifierMask = [.command, .option] }
+            menu.addItem(item)
+        }
+        menu.addItem(.separator())
+        menu.addItem(ClosureMenuItem(title: "Server Details…") { detailsServer = server })
+        let manage = ClosureMenuItem(title: "Manage Server…") { [openWindow] in openWindow(id: "server-management", value: server.id) }
+        manage.isEnabled = server.snapshot.supports("command")
+        menu.addItem(manage)
+        menu.addItem(ClosureMenuItem(title: "Reconnect") { Task { await server.session?.reconnect() } })
+        menu.addItem(.separator())
+        let add = ClosureMenuItem(title: "Add Server…") { [model] in model.showAddServer = true }
+        add.keyEquivalent = "n"; add.keyEquivalentModifierMask = [.command, .shift]
+        menu.addItem(add)
+        menu.addItem(ClosureMenuItem(title: "Edit Server List…") { [model, openSettings] in model.settingsTab = 2; openSettings() })
+        menu.addItem(.separator())
+        menu.addItem(ClosureMenuItem(title: "Remove “\(UserText.clean(server.displayTitle))”…") { removingServer = server })
+        anchor.popUp(menu)
+    }
+}
+
+/// Hides the window's title in the bar, which shows the server and room
+/// itself, while the window keeps its title for the Window menu.
+struct HiddenWindowTitle: NSViewRepresentable {
+    final class Probe: NSView {
+        override func viewDidMoveToWindow() {
+            super.viewDidMoveToWindow()
+            window?.titleVisibility = .hidden
+        }
+    }
+    func makeNSView(context: Context) -> NSView { Probe() }
+    func updateNSView(_ view: NSView, context: Context) { view.window?.titleVisibility = .hidden }
+}
+
+/// The connection's state as a dot on the server's icon.
+struct ConnectionDot: View {
+    let phase: ConnectionPhase
+    @Environment(\.accessibilityReduceMotion) private var reduceMotion
+    @State private var dim = false
+    static func color(_ phase: ConnectionPhase) -> NSColor {
+        switch phase {
+        case .ready, .recovering: .systemGreen
+        case .disconnected, .suspended: .systemOrange
+        case .signIn: .systemBlue
+        case .connecting, .authenticating, .reconnecting: .systemGray
+        }
+    }
+    private var pulses: Bool { [.connecting, .authenticating, .reconnecting].contains(phase) }
+    var body: some View {
+        Circle().fill(Color(nsColor: Self.color(phase)))
+            .frame(width: 8, height: 8)
+            .overlay(Circle().strokeBorder(Color(nsColor: .windowBackgroundColor), lineWidth: 1.5).padding(-1.5))
+            .opacity(pulses && dim ? 0.35 : 1)
+            .onAppear { dim = false }
+            .onChange(of: pulses, initial: true) { _, pulsing in
+                guard pulsing, !reduceMotion else { dim = false; return }
+                withAnimation(.easeInOut(duration: 0.6).repeatForever(autoreverses: true)) { dim = true }
+            }
+            .accessibilityHidden(true)
+    }
+}
+
+/// An NSMenu item that runs a closure.
+final class ClosureMenuItem: NSMenuItem {
+    private let handler: () -> Void
+    init(title: String, handler: @escaping () -> Void) {
+        self.handler = handler
+        super.init(title: title, action: #selector(run), keyEquivalent: "")
+        target = self
+    }
+    required init(coder: NSCoder) { fatalError("init(coder:) is not supported") }
+    @objc private func run() { handler() }
+}
+
+/// The AppKit view behind a SwiftUI control, to open a native menu under it.
+final class MenuAnchor {
+    weak var view: NSView?
+    func popUp(_ menu: NSMenu) {
+        guard let view else { return }
+        menu.popUp(positioning: nil, at: NSPoint(x: 0, y: view.isFlipped ? view.bounds.height + 4 : -4), in: view)
+    }
+}
+
+struct MenuAnchorView: NSViewRepresentable {
+    let anchor: MenuAnchor
+    func makeNSView(context: Context) -> NSView {
+        let view = NSView()
+        anchor.view = view
+        return view
+    }
+    func updateNSView(_ view: NSView, context: Context) { anchor.view = view }
 }

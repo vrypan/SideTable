@@ -13,6 +13,8 @@
 
 ### Changed
 
+- Move the server from the top of the sidebar to the titlebar, which shows the server and room as a path and stays visible when the sidebar is hidden. The server's icon carries a connection dot, a **Reconnect** button appears when disconnected, and clicking the server opens a menu to switch servers and manage them.
+- Require macOS 15 or later.
 - Group the sidebar's rooms in Scotty-style cards: **Rooms**, and **Private Rooms** pinned at the bottom above the account. Cards fold and unfold, show their unread totals on the side, and outline the selected conversation. Each room's threads open and close with their own chevron, remembered across launches, instead of following the selection, and a room's unread count includes its threads'. Drag rooms to reorder them. Browsing and creating rooms moved to a **+** menu on the Rooms heading.
 - Show reactions in the order in which they first appeared on a message, rather than sorted. A reaction keeps its place when people remove and add it again.
 - Browser sign-in uses the v10 OAuth 2.1 flow with PKCE, which current servers require. The sign-in page returns to SideTable with a single-use code that also works after a reconnect. The code-entry fallback is gone, and browser sign-in is offered only on v10 servers.

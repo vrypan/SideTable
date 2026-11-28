@@ -5,13 +5,9 @@ import ApronCore
 
 struct SidebarView: View {
     @Bindable var model: AppModel
-    @Environment(\.openWindow) private var openWindow
     @State private var browse = false
     @State private var create = false
     @State private var signingOut = false
-    @State private var detailsServer: ServerModel?
-    @State private var removingServer: ServerModel?
-    @Environment(\.openSettings) private var openSettings
     @AppStorage("sidebar.roomsCollapsed") private var roomsCollapsed = false
     @AppStorage("sidebar.privateRoomsCollapsed") private var privateRoomsCollapsed = false
     /// Rooms whose threads are shown, as "server ID/room ID", kept across launches.
@@ -59,53 +55,8 @@ struct SidebarView: View {
         if rooms.contains(key) { rooms.remove(key) } else { rooms.insert(key) }
         expandedRoomsStorage = rooms.sorted().joined(separator: "\n")
     }
-    /// Right-click on the server header: switch servers and manage the current one.
-    @ViewBuilder private var serverHeaderMenu: some View {
-        ForEach(model.servers) { server in
-            Toggle(isOn: Binding(get: { model.selectedServer == server.id }, set: { if $0 { model.selectedServer = server.id } })) {
-                let unread = server.unread.values.reduce(0, +)
-                Text(userText: server.displayTitle + (unread > 0 ? " · \(unread) unread" : ""))
-            }
-        }
-        Divider()
-        if let server = model.current {
-            Button("Server Details…") { detailsServer = server }
-            Button("Manage Server…") { openWindow(id: "server-management", value: server.id) }
-                .disabled(!server.snapshot.supports("command"))
-        }
-        Button("Add Server…") { model.showAddServer = true }
-        Button("Edit Server List…") { model.settingsTab = 2; openSettings() }
-        if let server = model.current {
-            Divider()
-            Button("Remove “\(server.displayTitle)”…", role: .destructive) { removingServer = server }
-        }
-    }
     var body: some View {
         VStack(spacing: 0) {
-            HStack(alignment: .top, spacing: 8) {
-                if let server = model.current {
-                    Button { detailsServer = server } label: {
-                        AvatarView(name: server.displayTitle, size: 28, source: server.serverAvatar, endpoint: URL(string: server.profile.address), cache: server.avatars)
-                    }.buttonStyle(.plain).help("Server details").accessibilityLabel("Server details")
-                }
-                VStack(alignment: .leading, spacing: 5) {
-                    Text(userText: model.current?.displayTitle ?? "SideTable").font(.headline).lineLimit(1)
-                    if let server = model.current {
-                        Text(userText: server.profile.address).font(.caption2).foregroundStyle(.secondary).lineLimit(1)
-                        Label(server.snapshot.phase.rawValue, systemImage: server.snapshot.phase == .ready ? "circle.fill" : "circle.dotted")
-                            .font(.caption2).foregroundStyle(.secondary)
-                    }
-                }.frame(maxWidth: .infinity, alignment: .leading)
-                Button { model.showAddServer = true } label: { Image(systemName: "plus") }.buttonStyle(.plain).help("Add Server")
-            }.padding(16)
-            .contentShape(Rectangle())
-            .contextMenu { serverHeaderMenu }
-            .confirmationDialog("Remove \(removingServer?.displayTitle ?? "this server")?", isPresented: Binding(get: { removingServer != nil }, set: { if !$0 { removingServer = nil } })) {
-                Button("Remove Server", role: .destructive) { if let removingServer { model.remove(removingServer) }; removingServer = nil }
-            } message: {
-                Text("Its drafts, saved conversations, downloaded media, and saved sign-ins on this Mac are deleted.")
-            }
-            Divider()
             if let server = model.current {
                 if [.signIn, .authenticating].contains(server.snapshot.phase), !model.panels.isEmpty {
                     Button("Sign In…") { model.showServerSignIn = true }.padding(8)
@@ -195,7 +146,6 @@ struct SidebarView: View {
                 .confirmationDialog("Sign out and remove this account’s saved drafts? Its sign-in stays saved, so you can continue as this account later.", isPresented: $signingOut) {
                     Button("Sign Out", role: .destructive) { model.signOut(server) }
                 }
-                .sheet(item: $detailsServer) { server in ServerDetailsView(model: model, server: server) }
         .sheet(isPresented: $browse) { BrowseRoomsView(model: model, server: server) }
                 .sheet(isPresented: $create) { NewRoomView(model: model, server: server, parent: nil) }
             } else { Spacer() }
