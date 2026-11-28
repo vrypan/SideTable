@@ -4,8 +4,8 @@
 
 ### Added
 
-- Complete server commands like a shell, on servers that list them with `ext:command_list`. Typing `/` lists the commands by group, with descriptions. Tab completes the shared prefix or opens the next level, such as `add` and `remove` under `/emoji`, and Shift-Tab goes back up. After a command, its usage and requirements are shown, its hint appears after the caret, and members are offered when it takes a mention.
-- Hide `||spoiler||` text in Markdown messages until it is clicked, following `ext:markdown`. Reply quotes and thread summaries show `[spoiler]` instead.
+- Complete server commands like a shell, on servers that list them with `ext:command_list`. Typing `/` lists the commands by group, with descriptions. Tab completes the shared prefix or opens the next level, such as `add` and `remove` under `/emoji`, and Shift-Tab goes back up. After a command, its usage and requirements are shown, its hint appears after the caret, and members are offered when it takes a mention. A command that needs a file offers to attach one, and lists the attached files.
+- Hide `||spoiler||` text in Markdown messages until it is clicked, following `ext:markdown`. Reply quotes show `[spoiler]` instead.
 - Turn bare `apron:?` links in messages into links, leaving out trailing punctuation.
 - Show the server's own names for its sign-in methods, such as "Sign in with Acme SSO", from `server.labels`.
 - Offer each external sign-in provider that a server lists with `ext:auth_external`, such as GitHub or Google, as its own button. The chosen provider is sent with the sign-in request.
@@ -19,7 +19,7 @@
 - Give the window distinct surfaces: a grey full-height sidebar with a line on its right edge, a titlebar in its own shade, the conversation on the text background, and a raised composer. The titlebar has the standard height and is opaque, so messages no longer show through it.
 - Remove the members panel's header; the titlebar already names the room and its member count.
 - Require macOS 15 or later.
-- Group the sidebar's rooms in Scotty-style cards: **Rooms**, and **Private Rooms** pinned at the bottom above the account. Cards fold and unfold, show their unread totals on the side, and outline the selected conversation. Each room's threads open and close with their own chevron, remembered across launches, instead of following the selection, and a room's unread count includes its threads'. Drag rooms to reorder them. Browsing and creating rooms moved to a **+** menu on the Rooms heading.
+- Group the sidebar's rooms in Scotty-style cards: **Rooms**, and **Private Rooms** pinned at the bottom above the account. Cards fold and unfold, show their unread totals on the side, and outline the selected conversation. Each room's threads open and close with their own chevron, remembered across launches, instead of following the selection, and a room's unread count includes its threads'. Thread rows show the title only, without a summary, and a thread selected under **Other threads** stays where it is instead of moving up. Drag rooms to reorder them. Browsing and creating rooms moved to a **+** menu on the Rooms heading.
 - Show reactions in the order in which they first appeared on a message, rather than sorted. A reaction keeps its place when people remove and add it again.
 - Browser sign-in uses the v10 OAuth 2.1 flow with PKCE, which current servers require. The sign-in page returns to SideTable with a single-use code that also works after a reconnect. The code-entry fallback is gone, and browser sign-in is offered only on v10 servers.
 
