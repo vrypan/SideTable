@@ -30,10 +30,15 @@ struct SidebarThread: Identifiable {
         }
     }
 
-    static func groups(_ entries: [Self], selected: String?) -> (recent: [Self], older: [Self]) {
+    /// The four most recent threads and any with unread messages stay on top;
+    /// the rest go under "Other threads". The selected thread joins the top
+    /// group only while the others are hidden, so that it stays visible; with
+    /// them shown, it is selected where it is and nothing moves.
+    static func groups(_ entries: [Self], selected: String?, showingOlder: Bool = false) -> (recent: [Self], older: [Self]) {
         let visible = Set(entries.prefix(4).map(\.id))
-        return (entries.filter { visible.contains($0.id) || $0.id == selected || $0.unread > 0 },
-                entries.filter { !visible.contains($0.id) && $0.id != selected && $0.unread == 0 })
+        let promoted = showingOlder ? nil : selected
+        return (entries.filter { visible.contains($0.id) || $0.id == promoted || $0.unread > 0 },
+                entries.filter { !visible.contains($0.id) && $0.id != promoted && $0.unread == 0 })
     }
 
     private static func excerpt(_ source: String) -> String {
@@ -59,7 +64,7 @@ struct SidebarThreadsView: View {
         let entries = model.navigationTiming.measure(.threadSummaries, server: server.id, room: selected ?? parent) {
             SidebarThread.entries(store: server.snapshot.store, parent: parent, unread: server.unread)
         }
-        let groups = SidebarThread.groups(entries, selected: selected)
+        let groups = SidebarThread.groups(entries, selected: selected, showingOlder: showOlder)
         ForEach(groups.recent) { thread in row(thread) }
         if !groups.older.isEmpty {
             // A sidebar DisclosureGroup outdents its chevron to the list edge;

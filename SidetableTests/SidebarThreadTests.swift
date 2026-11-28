@@ -25,6 +25,10 @@ import ApronCore
     let groups = SidebarThread.groups(entries, selected: "6")
     #expect(groups.recent.map(\.id) == ["0", "1", "2", "3", "6", "7"])
     #expect(groups.older.map(\.id) == ["4", "5", "8"])
+    // With the other threads shown, the selected one stays where it is.
+    let shown = SidebarThread.groups(entries, selected: "6", showingOlder: true)
+    #expect(shown.recent.map(\.id) == ["0", "1", "2", "3", "7"])
+    #expect(shown.older.map(\.id) == ["4", "5", "6", "8"])
 }
 
 @Test func sidebarThreadActivityTiesHaveStableOrderingAndDescriptionsWin() {
