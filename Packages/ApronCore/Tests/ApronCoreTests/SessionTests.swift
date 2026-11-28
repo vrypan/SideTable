@@ -1255,6 +1255,22 @@ private func liveRoom(_ id: String, parent: String? = nil) -> JSONValue {
     await oldSession.stop()
 }
 
+@Test func abandonedSignInPageLeavesNothingPendingButKeepsEmailCodes() async throws {
+    let page: JSONObject = ["external": .object(["url": .string("https://chat.example/login")])]
+    let socket = ScriptedTransport(version: 10, auth: ["external", "email", "token"], authResults: [page, [:]])
+    let session = ApronSession(transportFactory: { socket })
+    await session.start(); try await waitUntil(session, .signIn)
+    _ = try await session.beginExternalSignIn()
+    #expect(await session.snapshot().pendingSignIn == "external")
+    await session.abandonSignInPage()
+    let idle = await session.snapshot()
+    #expect(idle.pendingSignIn == nil && idle.phase == .signIn)
+    try await session.requestEmail("ada@example.com")
+    await session.abandonSignInPage()
+    #expect(await session.snapshot().pendingSignIn == "email")
+    await session.stop()
+}
+
 @Test func lostSocketDuringExternalSignInKeepsTheCodeUsable() async throws {
     let first = ScriptedTransport(version: 10, auth: ["external", "token"], authResults: [["external": .object(["url": .string("https://chat.example/login")])]])
     let second = ScriptedTransport(version: 10, auth: ["external", "token"])

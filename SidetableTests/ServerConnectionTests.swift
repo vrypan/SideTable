@@ -218,6 +218,17 @@ private actor ConnectionTransport: ChatTransport {
     #expect(connection.completeBrowserSignIn(.init(state: attempt.state, outcome: .declined), reportError: { error = $0 }))
     #expect(error == "Sign-in was declined on the website." && !connection.awaitingBrowserReturn)
     #expect(await transport.authRequests == 1)
+    // Nothing is pending any more, so the idle sign-in screen stops pinging.
+    try await waitForConnection { await session.snapshot().pendingSignIn == nil }
+    // Cancelling while waiting for the browser does the same.
+    connection.requestExternalSignIn(reportError: { _ in })
+    try await waitForConnection { await transport.authRequests == 2 }
+    await transport.release()
+    try await waitForConnection { !connection.busy }
+    #expect(await session.snapshot().pendingSignIn == "external" && connection.awaitingBrowserReturn)
+    connection.cancelBrowserSignIn()
+    try await waitForConnection { await session.snapshot().pendingSignIn == nil }
+    #expect(!connection.awaitingBrowserReturn)
 }
 
 @MainActor @Test func browserReturnRoutesToOriginalServerAndNeverReviewsUnknownTokens() async throws {

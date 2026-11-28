@@ -618,6 +618,16 @@ public actor ApronSession {
         return result["external"] == nil ? nil : try ExternalSignIn.Begin(result)
     }
 
+    /// Ends a sign-in page flow that will not be finished: declined, failed
+    /// or cancelled. Only the page's code was pending, so the session goes
+    /// back to an idle sign-in and stops keeping the connection alive for it.
+    /// A pending email code is left alone.
+    public func abandonSignInPage() {
+        guard !authenticatedConnection, state.phase == .signIn,
+              ["external", "webauthn"].contains(state.pendingSignIn ?? "") else { return }
+        state.pendingSignIn = nil; publish()
+    }
+
     private func proposeSignIn(scheme: String, fields: JSONObject) async throws -> JSONObject {
         try await resumeSignIn()
         guard !stopped, connectionAvailable, !authenticatedConnection, state.phase == .signIn,

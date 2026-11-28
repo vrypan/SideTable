@@ -125,7 +125,15 @@ final class ServerConnection {
 
     func cancelBrowserSignIn() {
         guard !busy else { return }
+        abandonBrowserSignIn()
+    }
+
+    /// Drops the attempt and tells the session that nothing is pending, so it
+    /// stops pinging for a code that will never arrive.
+    private func abandonBrowserSignIn() {
         browserAttempt = nil
+        let session = session
+        Task { await session?.abandonSignInPage() }
     }
 
     func accepts(_ callback: BrowserSignIn.Callback) -> Bool {
@@ -138,10 +146,10 @@ final class ServerConnection {
         guard accepts(callback), let attempt = browserAttempt else { return false }
         switch callback.outcome {
         case .declined:
-            browserAttempt = nil
+            abandonBrowserSignIn()
             reportError("Sign-in was declined on the website.")
         case .failed(let code):
-            browserAttempt = nil
+            abandonBrowserSignIn()
             reportError("The sign-in page reported an error (\(code)). Open the sign-in page to try again.")
         case .code(let code):
             // authenticate consumes the attempt synchronously, before any suspension.
