@@ -189,7 +189,10 @@ final class AppModel {
             server.error = "Apron’s public server address is now \(Self.publicServerAddress), so you were signed out. Sign in again to continue."
         }
     }
-    var unreadMessageCount: Int { servers.reduce(0) { $0 + $1.unread.values.reduce(0, +) } }
+    /// The Dock badge: what the sidebars of all servers show as unread.
+    var unreadMessageCount: Int { servers.reduce(0) { $0 + $1.listedUnread } }
+    /// Unread messages on servers other than the one shown.
+    var unreadElsewhere: Int { servers.reduce(0) { $0 + ($1.id == selectedServer ? 0 : $1.listedUnread) } }
     var current: ServerModel? { servers.first { $0.id == selectedServer } }
     func draft(_ server: ServerModel, room: String) -> SavedDraft { drafts[key(server, room)] ?? SavedDraft() }
     private func key(_ server: ServerModel, _ room: String) -> DraftKey { DraftKey(server: server.id, account: server.account, room: room) }

@@ -47,6 +47,24 @@ import ApronCore
     #expect(Set(server.threadIDs(of: "general")) == ["a", "b"])
     #expect(server.threadIDs(of: "other") == ["c"] && server.threadIDs(of: "a").isEmpty)
     // A new snapshot rebuilds the grouping.
-    server.snapshot.store.rooms["d"] = ["room_id": .string("d"), "parent_room_id": .string("a")]
-    #expect(server.threadIDs(of: "a") == ["d"])
+    server.snapshot.store.rooms["d"] = ["room_id": .string("d"), "parent_room_id": .string("other")]
+    #expect(Set(server.threadIDs(of: "other")) == ["c", "d"])
+}
+
+@MainActor @Test func unreadCountsCoverNestedThreadsAndLeaveOutUnlistedConversations() {
+    let server = ServerModel(ServerProfile(address: "wss://chat.example/"))
+    server.snapshot.store.joined = ["general", "nested", "orphan"]
+    server.snapshot.store.rooms = [
+        "general": ["room_id": .string("general")],
+        "thread": ["room_id": .string("thread"), "parent_room_id": .string("general")],
+        "nested": ["room_id": .string("nested"), "parent_room_id": .string("thread")],
+        "elsewhere": ["room_id": .string("elsewhere")],
+        "orphan": ["room_id": .string("orphan"), "parent_room_id": .string("elsewhere")]
+    ]
+    // A thread of a thread is listed under the room, so its messages have a row.
+    #expect(Set(server.threadIDs(of: "general")) == ["thread", "nested"])
+    #expect(SidebarThread.entries(store: server.snapshot.store, parent: "general", unread: ["nested": 2]).map(\.id).sorted() == ["nested", "thread"])
+    // A thread of a room that is not joined has no row, and is not counted.
+    server.unread = ["general": 1, "nested": 2, "orphan": 5, "gone": 7]
+    #expect(server.listedUnread == 3)
 }

@@ -1,5 +1,11 @@
 # Changelog
 
+## Unreleased
+
+### Fixed
+
+- Make the Dock badge match the unread counts in the sidebar. It no longer counts messages in conversations the sidebar does not list, such as a room you have not joined. Threads inside threads are now listed under their room, so their unread messages are visible. With several servers, the titlebar shows a count of unread messages on the others.
+
 ## 0.6.0 — 2026-11-28
 
 ### Added

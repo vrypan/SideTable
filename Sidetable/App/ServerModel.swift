@@ -123,17 +123,30 @@ final class ServerModel: Identifiable {
         derived.rooms = rooms
         return rooms
     }
-    /// A room's threads, by ID. Built once per snapshot: the sidebar asks for
+    /// A room's threads at any depth, by ID. Built once per snapshot: the sidebar asks for
     /// every room on each render.
     func threadIDs(of room: String) -> [String] {
         if let threads = currentDerived().threads { return threads[room] ?? [] }
         var threads: [String: [String]] = [:]
-        for record in snapshot.store.rooms.values {
-            guard let parent = record.string("parent_room_id"), let id = record.string("room_id") else { continue }
-            threads[parent, default: []].append(id)
+        // Threads may nest (§4.2); each is listed under its top-level room.
+        let store = snapshot.store
+        for record in store.rooms.values {
+            guard record.string("parent_room_id") != nil, let id = record.string("room_id") else { continue }
+            threads[store.topLevelRoom(of: id), default: []].append(id)
         }
         derived.threads = threads
         return threads[room] ?? []
+    }
+    /// Unread messages in conversations the sidebar lists: joined top-level
+    /// rooms and their threads. Counts shown outside the sidebar use this, so
+    /// they never include a message that no row accounts for, such as one in
+    /// a thread of a room that is not joined.
+    var listedUnread: Int {
+        guard !unread.isEmpty else { return 0 }
+        return rooms.reduce(0) { total, room in
+            guard room.string("parent_room_id") == nil, let id = room.string("room_id") else { return total }
+            return threadIDs(of: id).reduce(total + (unread[id] ?? 0)) { $0 + (unread[$1] ?? 0) }
+        }
     }
     var composerReferenceNames: [String: String] {
         if let names = currentDerived().referenceNames { return names }
@@ -213,5 +226,19 @@ final class ServerModel: Identifiable {
         })
         unread = unread.filter { available.contains($0.key) }
         liveMessageCounts = liveMessageCounts.filter { available.contains($0.key) }
+    }
+}
+
+extension RecordStore {
+    /// The room a thread belongs under in a list: its outermost known parent.
+    /// A room that is not a thread is its own.
+    func topLevelRoom(of room: String) -> String {
+        var current = room
+        // Bounded, in case records ever name each other as parents.
+        for _ in 0..<16 {
+            guard let parent = rooms[current]?.string("parent_room_id"), parent != current else { break }
+            current = parent
+        }
+        return current
     }
 }

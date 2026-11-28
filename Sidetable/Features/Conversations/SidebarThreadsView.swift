@@ -10,7 +10,9 @@ struct SidebarThread: Identifiable {
 
     static func entries(store: RecordStore, parent: String, unread: [String: Int]) -> [Self] {
         store.rooms.values.compactMap { room -> Self? in
-            guard room.string("parent_room_id") == parent, let id = room.string("room_id") else { return nil }
+            // Threads of threads are listed with their room's, not left out.
+            guard room.string("parent_room_id") != nil, let id = room.string("room_id"),
+                  store.topLevelRoom(of: id) == parent else { return nil }
             let messages = store.timeline(id)
             let activity = max(room.logID("latest_log_id") ?? 0, room.logID("log_id") ?? 0,
                                messages.map { $0.logID("log_id") ?? 0 }.max() ?? 0)

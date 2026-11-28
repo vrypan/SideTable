@@ -226,6 +226,11 @@ struct ServerTitleBar: View {
                                    endpoint: URL(string: server.profile.address), cache: server.avatars)
                             .overlay(alignment: .bottomTrailing) { ConnectionDot(phase: server.snapshot.phase).offset(x: 3, y: 3) }
                         Text(userText: server.displayTitle).font(Self.titleFont).lineLimit(1)
+                        // The sidebar lists one server; this is the only sign of the others.
+                        if model.unreadElsewhere > 0 {
+                            SidebarCountBadge(count: model.unreadElsewhere, color: .accentColor)
+                                .accessibilityIdentifier("unreadElsewhere")
+                        }
                     }
                     // The hover fill reaches past the text; negative margins keep the
                     // text where an unpadded title would be.
@@ -237,7 +242,8 @@ struct ServerTitleBar: View {
                 }
                 .buttonStyle(.plain)
                 .onHover { hovered = $0 }
-                .help("\(server.displayTitle)\n\(server.profile.address)\n\(server.snapshot.phase.rawValue)")
+                .help("\(server.displayTitle)\n\(server.profile.address)\n\(server.snapshot.phase.rawValue)"
+                      + (model.unreadElsewhere > 0 ? "\n\(model.unreadElsewhere) unread on other servers" : ""))
                 .accessibilityLabel("Server: \(server.displayTitle), \(server.snapshot.phase.rawValue)")
                 .accessibilityHint("Shows servers and server actions")
                 .accessibilityIdentifier("serverMenu")
@@ -303,7 +309,7 @@ struct ServerTitleBar: View {
         menu.addItem(header)
         menu.addItem(.separator())
         for (index, other) in model.servers.enumerated() {
-            let unread = other.unread.values.reduce(0, +)
+            let unread = other.listedUnread
             let item = ClosureMenuItem(title: UserText.clean(other.displayTitle) + (unread > 0 ? "  ·  \(unread) unread" : "")) { [model] in
                 model.selectedServer = other.id
             }

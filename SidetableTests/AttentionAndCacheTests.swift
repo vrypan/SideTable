@@ -312,7 +312,9 @@ private actor ConversationWriteGate {
     })
     #expect(badge == nil)
     let first = sampleServer(), second = sampleServer(account: "ben")
-    first.unread = ["general": 2, "thread": 3]
+    first.snapshot.store.installRoom(["room_id": .string("thread"), "parent_room_id": .string("general")])
+    // Only conversations the sidebar lists count: not a room that is not joined.
+    first.unread = ["general": 2, "thread": 3, "not-joined": 6]
     second.unread = ["general": 4]
     model.servers = [first, second]
     // Let the observer's MainActor task run after each mutation.
