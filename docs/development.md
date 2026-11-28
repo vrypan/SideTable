@@ -9,7 +9,7 @@ make build
 make run
 ```
 
-The app is built at `build/Build/Products/Debug/SideTable.app`. Development builds use ad-hoc signing. Distribution signing/notarization requires your own Apple Developer identity. Development was verified with Xcode 27.1 / Swift 6.4, targeting macOS 14.
+The app is built at `build/Build/Products/Debug/SideTable.app`. Development builds use ad-hoc signing. Distribution signing/notarization requires your own Apple Developer identity. Development was verified with Xcode 27.1 / Swift 6.4, targeting macOS 15.
 
 To see sample conversations without connecting or changing saved accounts:
 

@@ -2,7 +2,7 @@
 
 ## Project Structure & Module Organization
 
-SideTable is a native SwiftUI/AppKit macOS client for Apron, targeting macOS 14 or later. `Sidetable/App/` owns application state and lifecycle, `Sidetable/Features/` contains views, and `Sidetable/Platform/` contains storage, media, and native integrations. Resources live in `Sidetable/Resources/`; branding and documentation assets live in `brand/` and `assets/`.
+SideTable is a native SwiftUI/AppKit macOS client for Apron, targeting macOS 15 or later. `Sidetable/App/` owns application state and lifecycle, `Sidetable/Features/` contains views, and `Sidetable/Platform/` contains storage, media, and native integrations. Resources live in `Sidetable/Resources/`; branding and documentation assets live in `brand/` and `assets/`.
 
 `Packages/ApronCore/` is an independent Swift package for wire models, the record store, sessions, transport, and the protocol probe. Its tests live in `Packages/ApronCore/Tests/`. Hosted app tests and UI tests live in `SidetableTests/` and `SidetableUITests/`. Python release tooling is in `scripts/`, with tests in `tests/`. Read `docs/architecture.md` and `docs/protocol.md` for implementation limits and protocol decisions; design/history documents live in `plans/`.
 

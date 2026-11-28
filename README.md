@@ -4,7 +4,7 @@ A native macOS client for [Apron](https://github.com/shazow/apron), with rooms, 
 
 ## Install
 
-Requires **macOS 14 or later**, on Apple silicon or Intel.
+Requires **macOS 15 or later**, on Apple silicon or Intel.
 
 1. Download the universal `.dmg` from the [latest release](https://github.com/vrypan/SideTable/releases/latest).
 2. Open it and drag **SideTable** into **Applications**.

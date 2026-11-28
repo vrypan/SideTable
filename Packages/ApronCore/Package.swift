@@ -3,7 +3,7 @@ import PackageDescription
 
 let package = Package(
     name: "ApronCore",
-    platforms: [.macOS(.v14)],
+    platforms: [.macOS(.v15)],
     products: [.library(name: "ApronCore", targets: ["ApronCore"]), .executable(name: "apron-probe", targets: ["ApronProbe"])],
     targets: [
         .target(name: "ApronCore"),
