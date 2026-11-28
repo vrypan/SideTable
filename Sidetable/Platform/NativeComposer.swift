@@ -215,7 +215,17 @@ final class ComposerTextView: NSTextView {
         didSet { if candidates != oldValue { refreshCompletions() } }
     }
     var commands = CommandContext() {
-        didSet { if commands != oldValue { refreshCompletions() } }
+        didSet {
+            guard commands != oldValue else { return }
+            // A file just attached for a command that now has everything it needs:
+            // close the popover, uncovering the attachment, so Return sends.
+            if oldValue.files.isEmpty, !commands.files.isEmpty, let state = currentCommandState(),
+               let command = state.command, state.items.isEmpty, command.uses.contains("body.embeds"),
+               CommandCompletion.needs(command, context: commands, line: commandLine ?? "").allSatisfy(\.met) {
+                commandDismissed = true; hideCompletions(); return
+            }
+            refreshCompletions()
+        }
     }
     var attach: (() -> Void)?
     var detach: ((Int) -> Void)?
