@@ -374,9 +374,29 @@ import ApronCore
     #expect(credentials.read(endpoint: other.address, account: "cy") == "t")
     #expect(storage.read("servers-v1.json", as: [ServerProfile].self)?.first?.address == AppModel.publicServerAddress)
 
-    // Not repeated, and never applied when /ws is already in the list.
+    // Not repeated.
     let reopened = AppModel(storage: storage, connectOnLaunch: false, credentials: credentials)
     #expect(reopened.servers.first { $0.id == profile.id }?.error == nil)
+}
+
+@MainActor @Test func publicServerListedUnderBothAddressesKeepsOnlyWs() throws {
+    let root = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString)
+    defer { try? FileManager.default.removeItem(at: root) }
+    let storage = LocalStorage(directory: root)
+    let credentials = MemoryCredentialStore()
+    let old = ServerProfile(address: "wss://server.apron.chat/", accountID: "ada")
+    let current = ServerProfile(address: AppModel.publicServerAddress, accountID: "ada")
+    try storage.write([old, current], to: "servers-v1.json")
+    credentials.save("old", endpoint: old.address, account: "ada")
+    credentials.save("new", endpoint: current.address, account: "ada")
+
+    // The old entry was the same server a second time, with unread nobody saw.
+    let model = AppModel(storage: storage, connectOnLaunch: false, credentials: credentials)
+    #expect(model.servers.map(\.id) == [current.id] && model.selectedServer == current.id)
+    #expect(model.servers[0].profile.accountID == "ada" && model.servers[0].error == nil)
+    #expect(credentials.read(endpoint: old.address, account: "ada") == nil)
+    #expect(credentials.read(endpoint: current.address, account: "ada") == "new")
+    #expect(storage.read("servers-v1.json", as: [ServerProfile].self)?.map(\.address) == [AppModel.publicServerAddress])
 }
 
 @MainActor @Test func draggedRoomsLandInTheMarkedGap() {

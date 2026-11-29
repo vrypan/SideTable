@@ -168,12 +168,28 @@ final class AppModel {
     static let publicServerAddress = "wss://server.apron.chat/ws"
     /// Earlier versions suggested `wss://server.apron.chat/`, but the public
     /// server's sign-in links use `/ws`, and a token goes only to the address
-    /// that issued it (§3.2.1). Move that one address once, signing out.
+    /// that issued it (§3.2.1). Move that one address once, signing out; or
+    /// remove it when the /ws address is listed as well.
     private func migratePublicServerAddress() {
         let old = try? ServerAddress.normalize("wss://server.apron.chat/")
-        guard !servers.contains(where: { $0.profile.address == Self.publicServerAddress }),
-              let server = servers.first(where: { (try? ServerAddress.normalize($0.profile.address)) == old }) else { return }
+        guard let server = servers.first(where: { (try? ServerAddress.normalize($0.profile.address)) == old }) else { return }
         let previous = server.profile.address
+        if servers.contains(where: { $0.profile.address == Self.publicServerAddress }) {
+            // The server is already listed under its /ws address. The old entry
+            // is the same server a second time: it connects alongside and its
+            // unread messages, which nobody sees, reach the Dock badge. Drop it.
+            for account in Set(server.profile.savedAccounts + [server.profile.accountID].compactMap { $0 }) {
+                try? credentials.delete(endpoint: previous, account: account)
+            }
+            drafts = drafts.filter { $0.key.server != server.id }
+            readMarkers = readMarkers.filter { $0.key.server != server.id }
+            viewedMessages = viewedMessages.filter { $0.key.server != server.id }
+            try? storage.removeConversationCache(server.id)
+            Self.forgetSidebarState(server: server.id)
+            servers.removeAll { $0.id == server.id }
+            saveProfiles(); scheduleStateSave()
+            return
+        }
         let signedIn = server.profile.accountID != nil || !server.profile.savedAccounts.isEmpty
         for account in Set(server.profile.savedAccounts + [server.profile.accountID].compactMap { $0 }) {
             try? credentials.delete(endpoint: previous, account: account)

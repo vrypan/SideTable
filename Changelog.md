@@ -1,5 +1,11 @@
 # Changelog
 
+## Unreleased
+
+### Fixed
+
+- Remove the old `wss://server.apron.chat/` entry when the server is also listed under `wss://server.apron.chat/ws`. The old entry connected as a second copy of the same server, and its unread messages showed on the Dock badge with no room to find them in.
+
 ## 0.6.1 — 2026-11-29
 
 ### Fixed
