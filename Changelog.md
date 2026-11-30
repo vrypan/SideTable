@@ -1,5 +1,11 @@
 # Changelog
 
+## Unreleased
+
+### Fixed
+
+- Use `wss://server.apron.chat/` for Apron's public server again. SideTable 0.6.1 moved it to `wss://server.apron.chat/ws`, but the server's own `/invite-device` sign-in links name `wss://server.apron.chat/`, so they were rejected. A saved `/ws` address moves back once at launch, which signs out of that server; if the server is listed under both addresses, the `/ws` entry is removed.
+
 ## 0.6.2 — 2026-11-29
 
 ### Fixed

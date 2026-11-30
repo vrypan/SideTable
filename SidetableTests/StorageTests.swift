@@ -353,12 +353,12 @@ import ApronCore
     #expect(model.selectedServer == servers[0].id)
 }
 
-@MainActor @Test func publicServerMovesToItsWsAddressOnceAndSignsOut() throws {
+@MainActor @Test func publicServerMovesBackFromWsOnceAndSignsOut() throws {
     let root = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString)
     defer { try? FileManager.default.removeItem(at: root) }
     let storage = LocalStorage(directory: root)
     let credentials = MemoryCredentialStore()
-    var profile = ServerProfile(address: "wss://server.apron.chat/", accountID: "ada")
+    var profile = ServerProfile(address: "wss://server.apron.chat/ws", accountID: "ada")
     profile.savedAccounts = ["ben"]
     let other = ServerProfile(address: "wss://chat.example/", accountID: "cy")
     try storage.write([profile, other], to: "servers-v1.json")
@@ -379,24 +379,24 @@ import ApronCore
     #expect(reopened.servers.first { $0.id == profile.id }?.error == nil)
 }
 
-@MainActor @Test func publicServerListedUnderBothAddressesKeepsOnlyWs() throws {
+@MainActor @Test func publicServerListedUnderBothAddressesKeepsOnlyRoot() throws {
     let root = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString)
     defer { try? FileManager.default.removeItem(at: root) }
     let storage = LocalStorage(directory: root)
     let credentials = MemoryCredentialStore()
-    let old = ServerProfile(address: "wss://server.apron.chat/", accountID: "ada")
-    let current = ServerProfile(address: AppModel.publicServerAddress, accountID: "ada")
+    let old = ServerProfile(address: "wss://server.apron.chat/ws", accountID: "ada")
+    let current = ServerProfile(address: "wss://server.apron.chat", accountID: "ada")
     try storage.write([old, current], to: "servers-v1.json")
     credentials.save("old", endpoint: old.address, account: "ada")
     credentials.save("new", endpoint: current.address, account: "ada")
 
-    // The old entry was the same server a second time, with unread nobody saw.
+    // The /ws entry was the same server a second time, with unread nobody saw.
     let model = AppModel(storage: storage, connectOnLaunch: false, credentials: credentials)
     #expect(model.servers.map(\.id) == [current.id] && model.selectedServer == current.id)
     #expect(model.servers[0].profile.accountID == "ada" && model.servers[0].error == nil)
     #expect(credentials.read(endpoint: old.address, account: "ada") == nil)
     #expect(credentials.read(endpoint: current.address, account: "ada") == "new")
-    #expect(storage.read("servers-v1.json", as: [ServerProfile].self)?.map(\.address) == [AppModel.publicServerAddress])
+    #expect(storage.read("servers-v1.json", as: [ServerProfile].self)?.map(\.address) == [current.address])
 }
 
 @MainActor @Test func draggedRoomsLandInTheMarkedGap() {

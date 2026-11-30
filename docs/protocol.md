@@ -20,7 +20,7 @@ Reviewed `687605b6` to `74f999d6`. The version stays 10, but v10 itself changed:
 | Passkey page (§4.10.1) | SideTable is not an associated app for any RP ID, so it never runs a WebAuthn ceremony. Passkey sign-in and registration begin with `webauthn` and open the begin result's `external.url` through the same OAuth flow, then finish with `action`, `step: finish`, and the code. A begin without a page leaves nothing pending and explains why. RP ID checks and `prf`/`largeBlob` removal apply only to native ceremonies, which are not implemented. |
 | `server.labels` | Sign-in headings use "Sign in with <label>", single-line and bounded. |
 | `room_set` merges; empty values clear | Edit Room sends `title` (empty when cleared) and `description` only. |
-| Tokens go only to the address that issued them (§3.2.1) | Any address change signs out and deletes saved tokens; sign-in links must name the exact normalized address. A saved `wss://server.apron.chat/` moves once to `/ws`, signing out. |
+| Tokens go only to the address that issued them (§3.2.1) | Any address change signs out and deletes saved tokens; sign-in links must name the exact normalized address. The public server’s sign-in links name `wss://server.apron.chat/`; a saved `/ws` address from 0.6.1–0.6.2 moves back once, signing out. |
 | New messages with no text and no embeds are `invalid_params` | The composer never sends an empty message. |
 | Soft line breaks render as hard breaks; rendering both formats is no longer required | Already rendered as line breaks. |
 | Reactions keep their first order (§4.7) | Chips follow the earliest position at which each key appeared (log ID, then index within the user's set), kept across removals. |

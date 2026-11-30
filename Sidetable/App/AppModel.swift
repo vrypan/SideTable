@@ -165,17 +165,19 @@ final class AppModel {
         workspace.finishRestoring()
         refreshCacheUsage()
     }
-    static let publicServerAddress = "wss://server.apron.chat/ws"
-    /// Earlier versions suggested `wss://server.apron.chat/`, but the public
-    /// server's sign-in links use `/ws`, and a token goes only to the address
-    /// that issued it (§3.2.1). Move that one address once, signing out; or
-    /// remove it when the /ws address is listed as well.
+    static let publicServerAddress = "wss://server.apron.chat/"
+    /// SideTable 0.6.1 and 0.6.2 moved the public server to
+    /// `wss://server.apron.chat/ws`, but the server's own sign-in links name
+    /// `wss://server.apron.chat/`, and a token goes only to the address that
+    /// issued it (§3.2.1). Move the /ws address back once, signing out; or
+    /// remove it when the root address is listed as well.
     private func migratePublicServerAddress() {
-        let old = try? ServerAddress.normalize("wss://server.apron.chat/")
-        guard let server = servers.first(where: { (try? ServerAddress.normalize($0.profile.address)) == old }) else { return }
+        let normalized = { (address: String) in try? ServerAddress.normalize(address) }
+        let old = normalized("wss://server.apron.chat/ws"), current = normalized(Self.publicServerAddress)
+        guard let server = servers.first(where: { normalized($0.profile.address) == old }) else { return }
         let previous = server.profile.address
-        if servers.contains(where: { $0.profile.address == Self.publicServerAddress }) {
-            // The server is already listed under its /ws address. The old entry
+        if servers.contains(where: { normalized($0.profile.address) == current }) {
+            // The server is already listed under its root address. The /ws entry
             // is the same server a second time: it connects alongside and its
             // unread messages, which nobody sees, reach the Dock badge. Drop it.
             for account in Set(server.profile.savedAccounts + [server.profile.accountID].compactMap { $0 }) {
@@ -202,7 +204,7 @@ final class AppModel {
         server.profile.address = Self.publicServerAddress
         saveProfiles(); scheduleStateSave()
         if signedIn {
-            server.error = "Apron’s public server address is now \(Self.publicServerAddress), so you were signed out. Sign in again to continue."
+            server.error = "Apron’s public server address is \(Self.publicServerAddress) again, so you were signed out. Sign in again to continue."
         }
     }
     /// The Dock badge: what the sidebars of all servers show as unread.
