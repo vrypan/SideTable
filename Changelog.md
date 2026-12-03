@@ -1,5 +1,12 @@
 # Changelog
 
+## Unreleased
+
+### Added
+
+- Support Apron protocol version 11. Servers on version 11 no longer show a compatibility warning. Its changes to push notifications and its new webhooks for bots don't affect SideTable, which doesn't register for push.
+- Remove an account's messages, reactions, and memberships when the server says that it deleted the account. Replies to its messages show "Earlier message".
+
 ## 0.6.3 — 2026-11-30
 
 ### Fixed

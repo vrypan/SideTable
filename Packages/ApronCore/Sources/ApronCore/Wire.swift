@@ -160,11 +160,11 @@ public enum ApronProtocol {
     public static func compatibilityWarning(_ value: JSONValue?) -> String? {
         guard let version = validVersion(value), !supports(value) else { return nil }
         let label = version.formatted(.number.grouping(.never))
-        return "SideTable supports Apron protocol versions 8–10, but this server uses version \(label). SideTable will continue connecting, but some features may not work as expected."
+        return "SideTable supports Apron protocol versions 8–11, but this server uses version \(label). SideTable will continue connecting, but some features may not work as expected."
     }
 
     public static func supports(_ version: JSONValue?) -> Bool {
-        version == .number(8) || version == .number(9) || version == .number(10)
+        version == .number(8) || version == .number(9) || version == .number(10) || version == .number(11)
     }
 }
 

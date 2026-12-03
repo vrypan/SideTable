@@ -138,17 +138,19 @@ private actor ConnectionTransport: ChatTransport {
     server.snapshot.server = ["apron": .number(10)]
     #expect(server.protocolWarning == nil)
     server.snapshot.server = ["apron": .number(11)]
-    #expect(server.protocolWarning?.contains("version 11") == true)
+    #expect(server.protocolWarning == nil)
+    server.snapshot.server = ["apron": .number(12)]
+    #expect(server.protocolWarning?.contains("version 12") == true)
     #expect(server.protocolWarning?.contains("wss://chat.example/") == true)
     server.acknowledgeProtocolWarning()
     #expect(server.protocolWarning == nil)
     server.snapshot = SessionSnapshot()
-    server.snapshot.server = ["apron": .number(11)]
-    #expect(server.protocolWarning == nil)
     server.snapshot.server = ["apron": .number(12)]
+    #expect(server.protocolWarning == nil)
+    server.snapshot.server = ["apron": .number(13)]
     #expect(server.protocolWarning != nil)
     let other = ServerModel(ServerProfile(address: "wss://other.example/"))
-    other.snapshot.server = ["apron": .number(11)]
+    other.snapshot.server = ["apron": .number(12)]
     #expect(other.protocolWarning != nil)
 }
 

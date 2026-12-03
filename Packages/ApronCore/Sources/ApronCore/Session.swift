@@ -462,6 +462,9 @@ public actor ApronSession {
         }
         let isNew = p.string("message_id").map { state.store.messages[$0] == nil } ?? false
         state.store.apply(frame)
+        if frame.method == "user", p["new"] == .object([:]), let removed = p.object("old").string("user_id") {
+            for room in state.readReceipts.keys { state.readReceipts[room]?[removed] = nil }
+        }
         if frame.method == "message", let greetingUntil, ContinuousClock.now < greetingUntil { state.store.markGreetings() }
         if frame.method == "room_update" {
             for record in p.objects("joined") {

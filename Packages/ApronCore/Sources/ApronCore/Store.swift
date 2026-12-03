@@ -101,6 +101,10 @@ public struct RecordStore: Sendable, Equatable {
         case "reactions": installReactions(p)
         case "room_update": applyListing(p)
         case "user":
+            // `new: {}` with `old` says the server removed that account and its records (§3.3.3).
+            if p["new"] == .object([:]), let removed = p.object("old").string("user_id") {
+                removeUser(removed); return
+            }
             if let old = p.object("old").string("user_id"), let new = p.object("new").string("user_id"), old != new { aliases[old] = new }
             if !p.object("you").isEmpty { mergeUser(p.object("you"), own: true) }
             if !p.object("new").isEmpty { mergeUser(p.object("new")) }
@@ -301,6 +305,27 @@ public struct RecordStore: Sendable, Equatable {
     static func firstOccurrences(_ values: [String]) -> [String] {
         var seen = Set<String>()
         return values.filter { seen.insert($0).inserted }
+    }
+
+    /// Forgets a removed account: its user object, messages, reactions, and
+    /// memberships. Other messages keep their references to removed messages.
+    public mutating func removeUser(_ user: String) {
+        users[user] = nil
+        aliases = aliases.filter { $0.key != user && $0.value != user }
+        let ids = messageRecords.filter { $0.value.object("from").string("user_id") == user }.map(\.key)
+        for id in ids {
+            let room = messageRecords.removeValue(forKey: id)?.string("room_id")
+            if let room { messageIDsByRoom[room]?.remove(id); timelines[room] = StoreDerivedCache() }
+        }
+        if let latestMessageID, ids.contains(where: { LogID($0)?.value == latestMessageID }) {
+            self.latestMessageID = messageRecords.keys.compactMap { LogID($0)?.value }.max()
+        }
+        let removedMessages = Set(ids)
+        reactions = reactions.filter { $0.key.second != user && !removedMessages.contains($0.key.first) }
+        reactionFirstSeen = reactionFirstSeen.filter { !removedMessages.contains($0.key) }
+        memberships = memberships.filter { $0.key.second != user }
+        memberObjects = memberObjects.filter { $0.key.second != user }
+        for room in members.keys { members[room]?.remove(user) }
     }
 
     public mutating func clearRoom(_ room: String) {

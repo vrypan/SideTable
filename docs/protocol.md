@@ -5,10 +5,24 @@
 `PROTOCOL.md` is the unmodified upstream specification reviewed for this implementation:
 
 - Repository: https://github.com/shazow/apron
-- Revision: `74f999d60d85e6610b1ad4690f4ee056d8707773`
-- Protocol version: 10; reviewed 2026-11-28. Upstream document updated 2026-11-16.
-- Previous reviewed revision: `687605b61a9f201fa6c6af2f191c6c04e4f4c21e` (2026-11-08). Earlier changes are recorded below and in [the v9 migration](../plans/010-protocol-v9.md).
+- Revision: `29d93608df404229c980c7cf560cbc44facec2f9`
+- Protocol version: 11; reviewed 2026-12-03. Upstream document updated 2026-11-28.
+- Previous reviewed revision: `74f999d60d85e6610b1ad4690f4ee056d8707773` (2026-11-28). Earlier changes are recorded below and in [the v9 migration](../plans/010-protocol-v9.md).
 - License: CC0-1.0 for `PROTOCOL.md`; the upstream MIT license for `EXTENSIONS.md` is reproduced in [third-party notices](../THIRD_PARTY_NOTICES.md). The extension snapshot uses the same current revision: `EXTENSIONS.md` is now an index, and each extension is copied verbatim under [`extensions/`](../extensions/). The 19 replay fixtures remain at `24b36eaba4ea1c6910b16fe43cbb26faab104b77`, with fixture licenses recorded in [third-party notices](../THIRD_PARTY_NOTICES.md).
+
+## Push restructure, webhooks, and account removal: v11 (2026-12-03)
+
+Reviewed `74f999d6` to `29d93608`. The version is now 11. Its breaking changes are all in push (§4.9), which SideTable does not implement, so v11 servers are accepted without a compatibility warning.
+
+| Upstream change | SideTable implementation |
+| --- | --- |
+| Wire version 11 | Versions 8–11 are reviewed. Other positive numeric versions continue with a compatibility warning. |
+| Push restructured: `server.push.<kind>.triggers` replaces `wake`, `vapid_key` replaces `key`, `push_register` sends `triggers` and `subscription_keys`, `badge` becomes the trigger `unread`, results carry `state` and `reason`, and `push_unregister` without `url` removes a whole kind | Not implemented. SideTable never registers for push, and notifies only while connected. |
+| `relay` retires | Not implemented, so nothing to remove. A future native push path would need its own Web Push receiver. |
+| `webhook` push kind (§4.9.4): signed Standard Webhooks calls carrying records, a short-lived `token`, and frames run from the 2xx response; new trigger `records` | Not applicable. Webhooks are for accounts that run only when called, such as bots; SideTable keeps a connection open. |
+| A `user` notification with `new: {}` and `old` removes that account and its records (§3.3.3) | The store forgets the user, their messages, their reactions and reactions to their messages, their memberships and member entries, aliases to or from them, and their read receipts. Replies to removed messages keep `reply_to` and show "Earlier message", as for any message not loaded. |
+| Byte-stream transports skip empty lines (§1) | Not applicable: SideTable uses WebSocket only. |
+| TypeScript classes for errors, listings, memberships, history, and reactions; editorial changes | No behavior change. Upstream replay fixtures changed only their version fields; the checked-in fixtures stay at `24b36eab`. |
 
 ## OAuth sign-in, passkey page, and extensions (2026-11-28)
 

@@ -234,14 +234,14 @@ func historyRoomRecordsCannotReplaceDeliveryState(version: String) {
 }
 
 @Test func protocolWarningsDoNotTreatReviewedOrMalformedVersionsAsMismatches() {
-    for version in [8.0, 9.0, 10.0] {
+    for version in [8.0, 9.0, 10.0, 11.0] {
         #expect(ApronProtocol.compatibilityWarning(.number(version)) == nil)
     }
     for value: JSONValue? in [nil, .null, .string("11"), .number(0), .number(-1)] {
         #expect(ApronProtocol.validVersion(value) == nil)
         #expect(ApronProtocol.compatibilityWarning(value) == nil)
     }
-    #expect(ApronProtocol.compatibilityWarning(.number(11))?.contains("version 11") == true)
+    #expect(ApronProtocol.compatibilityWarning(.number(12))?.contains("version 12") == true)
     #expect(ExternalSignIn.supports(.number(12)))
     #expect(MessageMentions.userIDs(in: "@&ops", version: 11, members: [
         ["user_id": .string("ada"), "roles": .array([.string("ops")])]

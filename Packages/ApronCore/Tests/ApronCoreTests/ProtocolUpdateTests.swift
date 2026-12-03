@@ -191,3 +191,31 @@ import Testing
     #expect(store.reactionOrder("1") == [":party:", "🎉", "👍", "❤"])
     #expect(Set(store.reactionOrder("1")) == Set(store.reactionSummary("1").keys))
 }
+
+@Test func accountRemovalForgetsTheUserAndTheirRecords() throws {
+    var store = RecordStore()
+    let frames = [
+        #"{"method":"message","params":{"message_id":"10","log_id":"10","room_id":"general","from":{"user_id":"ada"},"body":{"text":"hi"}}}"#,
+        #"{"method":"message","params":{"message_id":"11","log_id":"11","room_id":"general","from":{"user_id":"bob"},"reply_to":{"message_id":"10"},"body":{"text":"hello"}}}"#,
+        #"{"method":"reactions","params":{"message_id":"11","log_id":"12","room_id":"general","reactions":[{"from":{"user_id":"ada"},"emojis":["👍"]},{"from":{"user_id":"cy"},"emojis":["🎉"]}]}}"#,
+        #"{"method":"reactions","params":{"message_id":"10","log_id":"13","room_id":"general","reactions":[{"from":{"user_id":"bob"},"emojis":["❤"]}]}}"#,
+        #"{"method":"user","params":{"new":{"user_id":"ada","name":"Ada"}}}"#,
+    ]
+    for frame in frames { store.apply(try JSONDecoder().decode(WireFrame.self, from: Data(frame.utf8))) }
+    store.applyHistory(["memberships": .array([.object(["log_id": .string("9"), "room_id": .string("general"), "members": .array([
+        .object(["user": .object(["user_id": .string("ada")]), "joined": .bool(true)]),
+        .object(["user": .object(["user_id": .string("bob")]), "joined": .bool(true)]),
+    ])])])])
+    #expect(store.members["general"] == ["ada", "bob"])
+
+    let removal = #"{"method":"user","params":{"new":{},"old":{"user_id":"ada"}}}"#
+    store.apply(try JSONDecoder().decode(WireFrame.self, from: Data(removal.utf8)))
+    #expect(store.users["ada"] == nil)
+    #expect(store.messages["10"] == nil)
+    #expect(store.timeline("general").compactMap { $0.string("message_id") } == ["11"])
+    #expect(store.reactionSummary("11") == ["🎉": ["cy"]])
+    #expect(store.reactions[RecordKey("10", "bob")] == nil)
+    #expect(store.members["general"] == ["bob"])
+    #expect(store.memberships[RecordKey("general", "ada")] == nil)
+    #expect(store.messages["11"]?.object("reply_to").string("message_id") == "10")
+}

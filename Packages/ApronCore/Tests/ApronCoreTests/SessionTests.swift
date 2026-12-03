@@ -289,7 +289,7 @@ private func eventually(_ condition: () async -> Bool) async throws {
     await session.stop()
 }
 
-@Test(arguments: [7.0, 11.0, 9.5, 10.5, 100.0]) func unreviewedVersionsContinueAuthenticating(version: Double) async throws {
+@Test(arguments: [7.0, 12.0, 9.5, 10.5, 100.0]) func unreviewedVersionsContinueAuthenticating(version: Double) async throws {
     let socket = ScriptedTransport(version: version)
     let session = ApronSession(transportFactory: { socket })
     await session.start(); try await waitUntil(session, .signIn)

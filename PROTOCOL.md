@@ -1,6 +1,6 @@
 ---
-version: 10
-updated: 2026-11-16
+version: 11
+updated: 2026-11-28
 license: CC0-1.0
 ---
 
@@ -27,7 +27,7 @@ Example of a valid session:
 
 ```jsonc
 // <- server greeting with capabilities and auth schemes
-{"method": "server", "params": {"apron": 10, "capabilities": ["rooms"], "auth": ["guest", "token"]}}
+{"method": "server", "params": {"apron": 11, "capabilities": ["rooms"], "auth": ["guest", "token"]}}
 
 // -> guest auth, requesting a display name (the server may choose something else)
 {"method": "auth", "id": "c1", "params": {"scheme": "guest", "name": "Ada"}}
@@ -90,7 +90,8 @@ Transport and frames:
   and [§6.2.3](https://www.rfc-editor.org/rfc/rfc3986#section-6.2.3)), and
   never by its `title` or `avatar` ([§3.1](#31-server-frame)).
 - A **frame** is one JSON object: one WebSocket text message, or one line on
-  a byte-stream transport such as TCP or stdio (newline-delimited JSON).
+  a byte-stream transport such as TCP or stdio (newline-delimited JSON,
+  skipping empty lines).
 - Frames use the shape of [JSON-RPC 2.0](https://www.jsonrpc.org/specification)
   requests, responses, and notifications (`method`, `params`, `id`, `result`,
   `error`). They omit the `"jsonrpc": "2.0"` key, and every `id` is a string.
@@ -157,15 +158,27 @@ A server MAY ignore a request method sent without an `id`. It MAY ignore the
 
 A notification:
 
-```json
+```jsonc
 {"method": "user", "params": {"new": {"user_id": "guest_1234", "name": "Ada L"}}}
 ```
 
 A successful reply has a `result` object, which is `{}` when empty. An error
-reply has an `error` object with an integer `code`, a string `message`, and
-optional `data`:
+reply has an `error` object:
 
-```json
+```ts
+class ErrorReply {
+  id?: string;                  // the request's id, if it replies to one
+  error: Error;
+}
+
+class Error {
+  code: number;                 // an integer, such as those in the table below
+  message: string;              // text for people
+  data?: any;                   // details, such as retry_after
+}
+```
+
+```jsonc
 {"id": "c42", "error": {"code": -32601, "message": "Unsupported method"}}
 {"id": "c43", "error": {"code": -32002, "message": "Too Many Requests", "data": {"retry_after": 30}}}
 ```
@@ -204,7 +217,7 @@ notification never gets an error reply.
 An error that is not a reply to a request has no `id`. The server MAY close
 the connection after it sends one:
 
-```json
+```jsonc
 {"error": {"code": -32002, "message": "Server at capacity", "data": {"retry_after": 30}}}
 ```
 
@@ -324,7 +337,7 @@ class Server {
   status?: string[];            // optional chosen status values accepted (§4.5.1)
 
   // push, without a capability
-  push?: object;                // push kinds and wake scopes; enables push (§4.9)
+  push?: object;                // push kinds and their configurations; enables push (§4.9)
 
   // extensions
   ext?: object;                 // extension data (§4.13)
@@ -336,10 +349,10 @@ immediately. The client does not send a hello first. If `apron` differs from
 the client's version, the client SHOULD warn its user that some features may
 not work, and continue as well as it can.
 
-```json
+```jsonc
 {
   "method": "server", "params": {
-    "apron": 10,
+    "apron": 11,
     "agent": "impl-name/1.0",
     "capabilities": ["history", "edit"],
     "auth": ["token"]
@@ -520,7 +533,7 @@ class User {
 
 Every message carries its author in `from`:
 
-```json
+```jsonc
 "from": {"user_id": "alice", "name": "Alice"}
 ```
 
@@ -586,6 +599,8 @@ others who share a room with the user. `new` is the current object of the user.
     "old": {"user_id": "guest_1234", "name": "Ada L"}
   }
 }
+// <- account removal
+{"method": "user", "params": {"new": {}, "old": {"user_id": "guest_1234"}}}
 ```
 
 - `you` replaces the identity of the connection. If its `user_id` changes, the
@@ -598,6 +613,9 @@ others who share a room with the user. `new` is the current object of the user.
   servers announce that the previous identity left. They do not send `old`.
 - After a `user_id` change, logged records keep the old `user_id`. Clients MAY
   treat it as the new identity.
+- A `new` of `{}` with `old` instead means that the server removed the account
+  of `old.user_id` and its records. Clients forget the user and the user's
+  records. The server MAY send it to every connection.
 
 #### 3.3.4 Roles
 
@@ -787,7 +805,7 @@ authoritative **snapshot** at one log position.
 A message lists the users that it mentions in `body.mentions`. Usually its
 `body.text` also shows each one ([Appendix A.3](#a3-prefixes-in-text)):
 
-```json
+```jsonc
 "body": {
   "text": "@guest_1234 can you check `@property` in https://example.com/@bob?",
   "format": "markdown",
@@ -882,7 +900,7 @@ The features in this section add these methods
 | sent by | requests (with `id`) | notifications (without `id`) |
 |---------|----------------------|------------------------------|
 | client  | `command`, `room_list`, `room_join`, `room_leave`, `room_set`, `history`, `status`, `reactions`, `push_register`, `push_unregister` | `activity` |
-| server  | none | `room_update`, `status`, `activity`, `reactions` |
+| server  | none | `room_update`, `status`, `activity`, `reactions`, `webhook` |
 
 A name that this document does not define is an **extension name**. It starts
 with `ext:`, such as the capability `ext:irc`. This applies to every list of
@@ -1020,7 +1038,7 @@ Lets users find, join, and create rooms and threads. It adds the requests
 A **room record** describes one room, as `room_list`, `room_update`, and
 `history` carry it:
 
-```json
+```jsonc
 {
   "room_id": "general", "log_id": "1724800000000", "title": "General",
   "description": "Ops chatter: deploys, alerts, *incidents*.",
@@ -1061,9 +1079,25 @@ threads.
 #### 4.2.1 Listing
 
 `room_list` returns the rooms that match its filters, as room records
-(above). The result has up to two arrays. `joined` holds the rooms
-that the user joined. `not_joined` holds the visible rooms that the user did
-not join. Listing never joins a room.
+(above). Listing never joins a room.
+
+```ts
+class RoomList {                // room_list params, each a filter
+  filter?: string = "all";      // "joined", "not_joined", or "all"
+  parent_room_id?: string;      // only the threads of this room
+  room_id?: string;             // only this room
+  members?: boolean = false;    // true: with each room's members, and users
+  user_id?: string;             // with members: only this user
+  latest_log_id?: string;       // only the rooms that changed after this log_id
+}
+
+class RoomListResult {
+  joined?: Room[];              // the rooms that the user joined
+  not_joined?: Room[];          // the visible rooms that the user did not join
+  left?: {room_id: string}[];   // the rooms that the user left after latest_log_id
+  users?: User[];               // the users in members
+}
+```
 
 ```jsonc
 // -> my rooms, threads included, with their members
@@ -1106,7 +1140,7 @@ not join. Listing never joins a room.
 {"method": "room_list", "id": "c23", "params": {"room_id": "1724803312001", "members": true}}
 ```
 
-Every filter is optional:
+Filters:
 
 - `filter`: `"joined"` lists only `joined`, `"not_joined"` only
   `not_joined`, and `"all"`, the default, both. An array the filter asks
@@ -1125,7 +1159,7 @@ Every filter is optional:
   `left`.
   - A server that applies this filter includes `left`, also when it is empty.
   - When the result has `joined`, `left` lists the rooms that the user left
-    since then, as `[{room_id}]` like `room_update` ([§4.2.3](#423-updates)).
+    since then.
   - Rooms that were deleted or became invisible since then SHOULD also be in
     `left`.
 
@@ -1161,11 +1195,17 @@ A join subscribes every connection of the user to the deliveries of the room
 ([§3.4](#34-rooms)). Users join a thread like any room.
 
 Every membership change is a logged record in the room. This includes the
-creation of a room with `room_set`, and changes that the server makes. A
-membership record carries `members`, with one entry for each user. Each entry
-has the user as a recorded object ([§3.3.1](#331-user-objects)), and `joined`.
+creation of a room with `room_set`, and changes that the server makes.
 `room_update` delivers membership records in `memberships`
 ([§4.2.3](#423-updates)):
+
+```ts
+class Membership {              // a membership record
+  log_id: string;
+  room_id: string;
+  members: {user: User, joined: boolean}[];  // one entry for each user; user is a recorded object (§3.3.1)
+}
+```
 
 ```jsonc
 // ->
@@ -1217,7 +1257,7 @@ has the user as a recorded object ([§3.3.1](#331-user-objects)), and `joined`.
   in `room_update` `joined`. They update it from the memberships that they
   receive, live and in history.
 - A server MAY keep some memberships outside the log, such as for temporary
-  guests. It then sends no membership records for them, and ignores
+  guests. It then does not send membership records for them, and ignores
   `latest_log_id` in `room_list` ([§4.2.1](#421-listing)).
 - Joins and leaves are membership records, not `user` notifications
   ([§3.3](#33-identity)).
@@ -1333,13 +1373,28 @@ Adds the `history` request, a stateless query for a window of the **log**. With
 `room_id`, it queries that room's log ([§4.3.1](#431-a-rooms-log)). Without
 `room_id`, it queries the log of every room whose deliveries the connection
 receives ([§3.4](#34-rooms)), as one log. Servers SHOULD support this. A server
-that does not support it replies `unsupported`. The result splits the records
-by kind:
+that does not support it replies `unsupported`.
 
-- `rooms`: room records ([§4.2](#42-rooms)).
-- `messages`: message snapshots ([§3.5](#35-messages)).
-- `reactions`: reaction sets ([§4.7](#47-reactions)).
-- `memberships`: memberships ([§4.2.2](#422-membership)).
+```ts
+class History {                 // history params
+  room_id?: string;             // the room to read; absent: every room, as one log
+  after?: string;               // the oldest log_id to include
+  before?: string;              // the newest log_id to include
+  limit?: number;               // the most changes to select
+}
+
+class HistoryResult {           // the records, split by kind
+  rooms?: Room[];
+  messages?: Message[];
+  reactions?: ReactionSet[];
+  memberships?: Membership[];
+  first_log_id?: string;        // the first log_id of the slice
+  last_log_id?: string;         // the last log_id of the slice
+  more: boolean;                // true: more changes match beyond the slice
+  latest_log_id: string;        // the newest log_id of the log
+  history_log_id: string | null; // the oldest log_id that can be read, or null
+}
+```
 
 ```jsonc
 // ->
@@ -1352,7 +1407,12 @@ by kind:
 // <-
 {
   "id": "c9", "result": {
-    "rooms": [],
+    "rooms": [
+      {
+        "room_id": "general", "log_id": "1724803250000",
+        "title": "General", "description": "Releases and deploys"
+      }
+    ],
     "messages": [
       {
         "message_id": "1724803200042", "log_id": "1724803200042", "room_id": "general",
@@ -1407,9 +1467,9 @@ A record can point to the previous record for its key:
   slice before compaction. The result has both or neither.
 - `more` shows that more changes match in the selected direction. An empty
   slice returns `more: false` and neither bound.
-- `rooms`, `messages`, `reactions`, and `memberships` MAY each be omitted when
-  empty. Clients treat a missing array as empty. Each array is in ascending
-  `log_id` order.
+- Servers MAY omit `rooms`, `messages`, `reactions`, or `memberships` when it
+  is empty, and clients treat a missing one as empty. Each array is in
+  ascending `log_id` order.
 - To continue forward, use `after = last_log_id + 1`. To continue backward,
   use `before = first_log_id - 1`. Calculate these as numbers, and encode them
   as strings. Never calculate a continuation from compacted records.
@@ -1420,8 +1480,8 @@ A record can point to the previous record for its key:
   carry `log_id`, `latest_log_id`, and `history_log_id` ([§4.2](#42-rooms)).
 - Room records in a history result are logged records. Clients ignore their
   delivery fields.
-- Every result includes `latest_log_id` and `history_log_id`. The server
-  reads them at the same time as the page. They describe the log, not the page.
+- The server reads `latest_log_id` and `history_log_id` at the same time as
+  the page. They describe the log, not the page.
 - If the server rejects a request for lack of resources, it returns an error,
   not an empty result.
 
@@ -1588,7 +1648,7 @@ user.
 // <- the server frame accepts dnd and invisible
 {
   "method": "server", "params": {
-    "apron": 10, "capabilities": ["status"], "auth": ["token"],
+    "apron": 11, "capabilities": ["status"], "auth": ["token"],
     "status": ["dnd", "invisible"]
   }
 }
@@ -1704,7 +1764,8 @@ A user's status has three views:
   input. They then SHOULD send the seconds since the last input. They do not
   wait on a connection that starts unattended.
 - Servers MAY treat the connection as idle from the time that `idle` reports,
-  such as to wake the user for mentions since then ([§4.9.4](#494-wake)).
+  such as to push to the user for mentions since then
+  ([§4.9.3](#493-web-push)).
 - Servers never send `idle`.
 
 **`mute`** silences the notifications of the user:
@@ -1785,6 +1846,15 @@ result is `{}`.
 {"id": "c17", "result": {}}
 ```
 
+```ts
+class ReactionSet {             // a reaction set: the params of a reactions notification
+  log_id: string;
+  message_id: string;
+  room_id: string;
+  reactions: {from: User, emojis: string[]}[];  // the set of each user
+}
+```
+
 - The request refers only to the message. The logged record carries the room of
   the message at that time ([§4.3.1](#431-a-rooms-log)).
 - The `reactions` array of the notification holds one element for each user. Its
@@ -1843,7 +1913,7 @@ class Embed {
 Clients render an unknown kind from `og`, or else as the fallback card
 ([§3.5.2](#352-rendering)).
 
-```json
+```jsonc
 "embeds": [
   {"embed_id": "embed_1240", "kind": "upload", "title": "report.pdf", "url": "https://chat.example/f/Qm7xk2…"},
   {"embed_id": "embed_1241", "kind": "iframe", "url": "https://backend:8443/term/abc", "height": 300},
@@ -1869,7 +1939,7 @@ Any embed MAY carry `og`, an [OpenGraph](https://ogp.me/) description of its
 content as JSON. Property names drop the `og:` prefix. Structured properties
 are nested: `og:image:width` becomes `image.width`.
 
-```json
+```jsonc
 "og": {
   "title": "before.png",
   "image": {"url": "https://chat.example/f/Zr8Tq1…/thumb", "type": "image/webp", "width": 320, "height": 180, "alt": "Dashboard before the fix"}
@@ -2212,122 +2282,210 @@ carry one for the server.
 
 ### 4.9 Push
 
-Push reaches users when no client is open, such as a phone in a pocket. The
-server sends a small payload to a push service that the client registered, and
-the client shows it as a notification. Push has no capability of its own.
-`server.push` advertises it.
+Push reaches users when no client is open, such as a phone in a pocket, or a
+bot that runs only when called. The server sends a payload to a URL that the
+client registered: a push service that shows a notification, or a webhook that
+the account serves. Push has no capability of its own. `server.push`
+advertises it.
 
 `server.push` ([§3.1](#31-server-frame)) maps each supported push kind to its
-public configuration. Its `wake` key lists the wake scopes that the server
-supports. If `server.push` is present, the server accepts `push_register` and
-`push_unregister`. A server that advertises `push` SHOULD advertise `status`
-([§4.5](#45-status)).
+public configuration. Each configuration carries `triggers`, a non-empty list
+of the triggers that the server supports for the kind. If `server.push` is
+present, the server accepts `push_register` and `push_unregister`.
 
 ```jsonc
-// <- the server frame offers relay and webpush
+// <- the server frame offers webpush and webhook
 {
   "method": "server", "params": {
-    "apron": 10, "capabilities": ["status"], "auth": ["webauthn", "token"],
-    "push": {"relay": {}, "webpush": {"key": "BNcR..."}, "wake": ["mentions", "replies", "private"]}
-  }
-}
-// ->
-{
-  "method": "push_register", "id": "c30", "params": {
-    "kind": "relay", "url": "https://relay.example/p/xyz", "token": "...", "push_id": "t65S5XBst9bSDpjJ",
-    "keys": {"p256dh": "BKx...", "auth": "Q2w..."}
+    "apron": 11, "capabilities": ["status"], "auth": ["webauthn", "token"],
+    "push": {
+      "webpush": {"vapid_key": "BNcR...", "triggers": ["mentions", "replies", "private"]},
+      "webhook": {"signature_keys": ["whpk_UGPbZjhyIvQnydGh/Q+Wb1vVexqu0D1rOnceurAF15k="], "triggers": ["mentions", "replies", "private", "joined", "records"], "modes": ["full", "thin"]}
+    }
   }
 }
 // ->
 {
   "method": "push_register", "id": "c31", "params": {
     "kind": "webpush", "url": "https://push.example/s/abc", "push_id": "t65S5XBst9bSDpjJ",
-    "keys": {"p256dh": "BOr...", "auth": "Hn3..."}, "wake": ["mentions", "private"]
+    "subscription_keys": {"p256dh": "BOr...", "auth": "Hn3..."}, "triggers": ["mentions", "private"]
   }
 }
+// <-
+{"id": "c31", "result": {"state": "on"}}
 // ->
-{"method": "push_unregister", "id": "c32", "params": {"url": "https://relay.example/p/xyz"}}
+{"method": "push_unregister", "id": "c32", "params": {"url": "https://push.example/s/abc"}}
 ```
 
 #### 4.9.1 Registration
 
-- `kind` is a key of `server.push` other than `wake`. Fields other than `url`,
-  `push_id`, and `wake` are specific to the kind. Third-party kinds
-  ([§4](#4-capabilities)) define their own delivery.
-- `url` is required. A registration belongs to the authenticated user and its
-  `url`. It stays after the connection that made it closes.
-- A registration with the same `url` replaces the earlier registration of the
-  user. `push_unregister` removes it. Unregistering an unknown `url` succeeds.
-- Servers MAY refuse a registration with `denied`, such as from a guest
-  ([§3.2](#32-authentication)). An endpoint that the server will not send to
-  is `invalid_params`.
-- Servers SHOULD accept only `https` push endpoints that resolve to addresses
-  that are not internal.
-- `push_id` (optional) is 1 to 64 characters from `A-Z a-z 0-9 - _`. Clients
-  choose one for each server and account. It is an opaque value that shows
-  neither the server nor the account.
-- Clients SHOULD register on each connection. Servers MAY drop a registration
-  that the client did not renew within a server-defined period. Servers MAY
-  also drop the least recently renewed registrations above a server-defined
-  number for each user.
-- Clients SHOULD unregister before they sign out. Servers MAY remove the
-  registrations of a user when they revoke the sessions of that user.
+```ts
+class PushRegistration {        // push_register params and result
+  kind: string;                 // params: a key of server.push
+  url: string;                  // params: where the server delivers
+  triggers?: string[];          // params: what to push (§4.9.2)
+  state?: string;               // result, always: "on", "failing", "paused", or "verifying" (§4.9.4)
+  reason?: string;              // result: why the latest verification or delivery failed
+}
+```
+
+- Third-party kinds ([§4](#4-capabilities)) define their own fields and
+  delivery.
+- A registration belongs to the authenticated user and its `url`. It stays
+  after the connection that made it closes.
+- A user has one registration for each `url`, of any kind. A registration
+  replaces the user's earlier one with the same `url`, also one of another
+  kind.
+- `push_unregister` removes the user's registration with its `url`, or,
+  without `url`, all of the user's registrations of its `kind`.
+- Unregistering an unknown `url` succeeds.
+- Server policy decides which users may register each kind, such as only
+  users who are not guests ([§3.2](#32-authentication)), or a `webhook` only
+  for users with the role `bot` ([§3.3.4](#334-roles)).
+- Servers SHOULD accept only an `https` `url` at an external address. They
+  SHOULD check the address at each connection, and not follow redirects.
+- Servers MAY drop the least recently renewed registrations above a
+  server-defined number for each user.
+- Clients SHOULD unregister their `url` before they sign out. Servers MAY
+  remove the registrations of a user when they revoke the sessions of that
+  user.
 - Servers remove a registration whose `url` does not accept pushes, such as
-  one that answers 404 or 410.
+  one that answers 410, or a push service that answers 404.
 
-#### 4.9.2 Kinds
+A **delivery** is a push to the `url` of a registration, such as a Web Push
+push or a webhook call. The result reports how deliveries go:
 
-- `relay`: the server sends the payload in a POST to `url`, with `token`
-  (optional) as a bearer token. The relay is responsible for delivery after
-  that POST. Native apps use a relay that their vendor runs.
-  - `keys` (optional) holds a `p256dh` and an `auth` that the client
-    generated, as for `webpush`.
-  - With `keys`, the body is the payload, encrypted as for `webpush`. It has
-    `Content-Type: application/octet-stream` and `Content-Encoding:
-    aes128gcm`.
-  - Without `keys`, the body is the payload with `Content-Type:
-    application/json`.
-- `webpush`: Web Push ([RFC 8030](https://www.rfc-editor.org/rfc/rfc8030)).
-  - `key` is the VAPID public key of the server
-    ([RFC 8292](https://www.rfc-editor.org/rfc/rfc8292)): an uncompressed
-    P-256 point in unpadded base64url. Clients subscribe with it as the
-    application server key. They subscribe again when it changes.
-  - `url` is the subscription endpoint. `keys` (required) holds its `p256dh`
-    and `auth` in unpadded base64url, as in `PushSubscription.toJSON()`.
-  - Servers encrypt the payload as one `aes128gcm` record
-    ([RFC 8291](https://www.rfc-editor.org/rfc/rfc8291)), and sign with the
-    private key for `key`.
-- Servers send `TTL` and `Urgency` headers
-  ([RFC 8030](https://www.rfc-editor.org/rfc/rfc8030)) with every push, also
-  to relays. `Urgency` is:
-  - `low` for a push without `message`.
-  - `normal` for a push that only `joined` selects.
-  - `high` for all other pushes.
+- Every `push_register` result carries `state`. Registering again with the
+  same `url` and `kind` keeps the `state`, and returns it.
+- `state` is `"failing"` from when the server stops retrying a verification
+  or a delivery that fails, until a verification passes or a delivery
+  succeeds.
+- `"failing"` alone does not stop deliveries. Server policy decides whether
+  and when the server stops delivering to a failing registration.
+- `state` is `"paused"` while server policy stops the deliveries, such as
+  when the account's owner pauses them.
+- When more than one state applies, `state` is the first of `"paused"`,
+  `"verifying"`, and `"failing"`. Otherwise it is `"on"`.
+- `reason` (optional) says why the latest verification or delivery failed.
+  It comes only while `state` is `"verifying"` or `"failing"`, or `"paused"`
+  when the server paused the deliveries because they failed.
+- Suggested convention: `reason` starts with what failed, `verification` or
+  `delivery`, then `: ` and why, such as
+  `"delivery: HTTP 429 from the push service"`.
 
-#### 4.9.3 Payload
+#### 4.9.2 Triggers
 
-Every kind delivers the same payload: a UTF-8 JSON object of at most 2048 bytes.
+- `triggers` (optional) lists a registration's triggers. Triggers select new
+  records in rooms that the user can see, or changes to the user's unread
+  count or read cursors:
+  - `mentions`: new messages whose `mentions` list the user
+    ([§3.5.5](#355-mentions)). Servers MAY also let an edit that adds the user
+    to `mentions` match.
+  - `private`: new messages in private rooms
+    ([§4.2.4](#424-creating-and-editing)) that the user joined, and in their
+    threads.
+  - `replies`: new messages whose `reply_to` refers to a message of the user
+    ([§3.5.4](#354-references)).
+  - `joined`: new messages in rooms that the user joined.
+  - `records`: every record of the rooms that the user joined: message
+    snapshots, reactions, memberships, and room records. It is for a kind
+    whose deliveries carry any record, such as `webhook`.
+  - `unread`: changes to the user's unread count ([§4.9.3](#493-web-push))
+    or read cursors ([§4.6](#46-activity)), such as a new message or a read on
+    another device. Servers do not skip a room's latest read cursor. It is for
+    a kind whose payload carries `unread`, such as `webpush`.
+- Servers advertise for each kind only the triggers that they implement. They
+  SHOULD advertise only those that every user who may register the kind can
+  use.
+- Servers ignore each trigger in a registration's `triggers` that they do not
+  support for the kind and the user. A `triggers` list with none that they
+  support is `invalid_params`.
+- Without `triggers`, the server uses its default triggers. These SHOULD be
+  `mentions` and `replies`, and also `private` for a `webhook`, where
+  advertised.
+- Of the triggers, only `records` matches a user's own messages.
+- Clients SHOULD NOT register `unread` for a `url` that shows a notification
+  for each push, such as a browser's push subscription (each change of the
+  count would show a notification without a message).
+- Servers do not push transient notices ([§3.5.3](#353-delivery)). Server
+  policy decides other rules for pushes, such as rate limits.
 
-- `push_id`: the `push_id` of the registration, if it has one. Clients drop a
-  payload with a `push_id` that they do not know. A client that registered a
-  `push_id` MAY drop a payload without one.
-- `unread` (optional): the unread count of the user, as the server counts it,
-  such as messages after the read cursors of the user ([§4.6](#46-activity)).
-  It is the same for all registrations of the user. Clients MAY show it as an
-  app badge.
-  - Servers whose `server.push.wake` lists `badge` send `unread`.
-- `message`: the message ([§3.5](#35-messages)) without `log_id`. Clients
-  never install it as a snapshot. Servers do not push transient notices.
+#### 4.9.3 Web Push
+
+`webpush` delivers pushes with Web Push
+([RFC 8030](https://www.rfc-editor.org/rfc/rfc8030)), such as to a browser or
+a phone.
+
+```ts
+class WebPushRegistration {     // push_register params, besides those of PushRegistration
+  subscription_keys: {p256dh: string, auth: string};  // the subscription's keys
+  push_id?: string;             // the client's ID for this registration, in each payload
+}
+```
+
+Registration:
+
+- `vapid_key` is the VAPID public key of the server
+  ([RFC 8292](https://www.rfc-editor.org/rfc/rfc8292)): an uncompressed P-256
+  point in unpadded base64url. Clients subscribe with it as the application
+  server key. They subscribe again when it changes.
+- `url` is the subscription endpoint. `subscription_keys` is its `keys`, as in
+  `PushSubscription.toJSON()`: `p256dh` and `auth` in unpadded base64url.
+  Clients copy it unchanged.
+- `push_id` (optional) is an opaque string of 1 to 64 characters from
+  `[A-Za-z0-9_-]`. Clients choose one for each server and account, and derive
+  it from neither (the push service sees it).
+- Clients SHOULD register on each connection. Servers MAY drop a registration
+  that the client did not renew within a server-defined period.
+
+Delivery:
+
+- Servers encrypt the payload as one `aes128gcm` record
+  ([RFC 8291](https://www.rfc-editor.org/rfc/rfc8291)), and sign with the
+  private key for `vapid_key`.
+- Servers send `TTL` and `Urgency` headers with every push. `Urgency` is
+  `normal` for a push that only `joined` or `unread` selects among the
+  registration's triggers, and `high` for all others.
+- Servers do not push a message that `mute` or a chosen `dnd`
+  ([§4.5.1](#451-values)) silences.
+- A server that offers `webpush` SHOULD advertise `status`
+  ([§4.5](#45-status)).
+- Suggested convention: push a `message` only when the user's presence is
+  `idle` or `offline` ([§4.5.1](#451-values)). Servers MAY wait a short time
+  first, and skip the push if the `read_message_id` of the user is past the
+  message.
+
+Each push carries a payload, a UTF-8 JSON object of at most 2048 bytes:
+
+```ts
+class PushPayload {
+  push_id?: string;             // the registration's push_id, if it has one
+  unread?: number;              // the user's unread count
+  message?: Message;            // without log_id
+  read?: {room_id: string, read_message_id: string};  // the read cursor that the push is for (§4.6)
+}
+```
+
+- Clients drop a payload with a `push_id` that they do not know. A client that
+  registered a `push_id` MAY drop a payload without one.
+- `unread` counts what the server chooses, such as the messages after the
+  user's read cursors. It is the same for all registrations of the user.
+  Clients MAY show it as an app badge.
+- A push to a registration with the trigger `unread` carries `unread`.
+- A push that only `unread` selects omits `message`.
+- A push for a change of the user's read cursor ([§4.6](#46-activity))
+  carries `read`.
+- On `read`, clients SHOULD close their notifications for the messages in
+  `room_id` up to and including `read_message_id`.
+- Clients never install `message` as a snapshot.
   - Servers SHOULD omit `format`, `embeds`, and `ext`.
   - To fit the limit, servers MAY truncate `body.text`, and leave out any
     field except `message_id`, `room_id`, and `from.user_id`.
-  - Clients do not show a notification for a payload without `message`.
 - Clients SHOULD show at most one notification for each `push_id` and
   `message_id`. A later notification for the same pair replaces the earlier
   one, from a push or from the client's own connection.
 
 ```jsonc
-// a message push
 {
   "push_id": "t65S5XBst9bSDpjJ", "unread": 2,
   "message": {
@@ -2336,36 +2494,225 @@ Every kind delivers the same payload: a UTF-8 JSON object of at most 2048 bytes.
     "body": {"text": "Deploy is done, can someone check the dashboards?"}
   }
 }
-// a badge push, after the user read on another device
-{"push_id": "t65S5XBst9bSDpjJ", "unread": 0}
 ```
 
-#### 4.9.4 Wake
+#### 4.9.4 Webhook
 
-- `wake` (optional) lists the scopes that a registration wakes for. Each scope
-  except `badge` selects new messages in rooms that the user can see:
-  - `mentions`: messages whose `mentions` list the user
-    ([§3.5.5](#355-mentions)). Servers MAY also wake for an edit that adds the
-    user to `mentions`.
-  - `private`: messages in private rooms ([§4.2.4](#424-creating-and-editing))
-    that the user joined, and in their threads.
-  - `replies`: messages whose `reply_to` refers to a message of the user
-    ([§3.5.4](#354-references)).
-  - `joined`: messages in rooms that the user joined.
-  - `badge`: every change to `unread`. A push for a change that no other scope
-    selects has no `message`. Servers ignore `badge` for `webpush`. Servers
-    MAY skip intermediate values of `unread`, and send only the latest.
-- Servers advertise only the scopes that they implement, and ignore other
-  scopes in `wake`. An empty `wake` wakes for nothing. Without `wake`, the
-  server uses its default scopes. These SHOULD be `mentions` and `replies`,
-  where advertised.
-- A push that `mute` or a chosen `dnd` ([§4.5.1](#451-values)) silences has
-  no `message`. It goes only to registrations that wake for `badge`.
-- Servers do not wake a user for the user's own messages. Server policy
-  decides other wake rules, such as rate limits.
-- Suggested convention: wake a user only when the user's presence is `idle`
-  or `offline` ([§4.5.1](#451-values)). Servers MAY wait a short time first,
-  and skip the push if the `read_message_id` of the user is past the message.
+A webhook lets an account that runs only when called, such as a bot on a
+serverless host, work without an open connection. The server sends the records that
+concern the account in HTTPS calls that follow
+[Standard Webhooks](https://github.com/standard-webhooks/standard-webhooks/blob/main/spec/standard-webhooks.md),
+and the account can answer with frames.
+
+```jsonc
+// -> the bot registers; server.push.webhook is as in §4.9
+{
+  "method": "push_register", "id": "c33", "params": {
+    "kind": "webhook", "url": "https://bot.example/apron", "triggers": ["mentions", "replies", "private"]
+  }
+}
+// <-
+{"id": "c33", "result": {"endpoint_id": "wh_4f2kQ9xT", "state": "verifying"}}
+```
+
+A call, after Alice replies to the bot:
+
+```http
+POST /apron HTTP/1.1
+Host: bot.example
+Content-Type: application/json
+webhook-id: msg_1724803200042_4f2kQ9xT
+webhook-timestamp: 1724803201
+webhook-signature: v2a,WVRZhe9Ens9ZXO3mhgMat8K0m5/l2uyIRzFBHL06yDsaNJ9bWFpZ6RjnpilhbHqo6D1kOJKLnvGGMX3CE4VqAg==
+
+{
+  "method": "webhook", "params": {
+    "server": "wss://chat.example/ws",
+    "you": {"user_id": "bot_ada", "name": "Ada's bot", "roles": ["bot"]},
+    "attempt": 1, "since": "1724802950113",
+    "first_log_id": "1724803200042", "last_log_id": "1724803200042",
+    "token": "apron_webhook_…", "token_expires": "1724804101000",
+    "matches": [{"message_id": "1724803200042", "triggers": ["mentions", "replies", "joined", "records"]}],
+    "messages": [
+      {
+        "message_id": "1724803200042", "log_id": "1724803200042", "room_id": "general",
+        "from": {"user_id": "alice", "name": "Alice", "roles": ["admin"]},
+        "reply_to": {
+          "message_id": "1724803100377", "log_id": "1724803100377", "room_id": "general",
+          "from": {"user_id": "bot_ada", "name": "Ada's bot", "roles": ["bot"]},
+          "body": {"text": "Sunny today, 21°C."}
+        },
+        "body": {"text": "@bot_ada and tomorrow?", "mentions": ["bot_ada"]}
+      }
+    ],
+    "rooms": [{"room_id": "general", "log_id": "1724790000000", "title": "General"}],
+    "users": [{"user_id": "alice", "name": "Alice", "roles": ["admin"]}]
+  }
+}
+```
+
+An error call, after a response in which two requests failed:
+
+```jsonc
+{
+  "method": "webhook", "params": {
+    "server": "wss://chat.example/ws",
+    "you": {"user_id": "bot_ada", "name": "Ada's bot", "roles": ["bot"]},
+    "errors": [
+      {"id": "x1", "error": {"code": -32001, "message": "room_set: not allowed with a webhook token"}},
+      {"id": "a-1724803200077", "error": {"code": -32002, "message": "Posting limit reached", "data": {"retry_after": 40}}}
+    ]
+  }
+}
+```
+
+```ts
+class WebhookConfig {           // server.push.webhook
+  signature_keys: string[];     // the server's base64-encoded Ed25519 public keys
+  triggers: string[];           // the triggers that the server supports (§4.9.2)
+  modes?: string[] = ["full"];  // the modes that the server offers: "full", "thin"
+}
+
+class WebhookRegistration {     // push_register params and result, besides those of PushRegistration
+  mode?: string = "full";       // params: one of server.push.webhook.modes
+  endpoint_id?: string;         // result: the endpoint ID of the signatures
+}
+
+class Webhook {                 // params of a webhook call or verification
+  server: string;               // the server address that the registration was made on (§1)
+  you: User;                    // the account, as `you` after auth (§3.2)
+
+  // "full" and "thin": the call
+  attempt?: number;             // 1, then 2 and up on each retry
+  since?: string;               // where the previous call ended
+  token?: string;               // a short-lived bearer token for the account (§3.2.1)
+  token_expires?: string;       // with token: when it stops working, as a log_id (§2.1)
+  skipped?: number;             // calls left out for a limit since the previous call
+
+  // "full" only: the call
+  first_log_id?: string;        // the oldest record in the call
+  last_log_id?: string;         // the newest record in the call
+
+  // "thin" only: the call
+  latest_log_id?: string;       // the newest record that called the webhook
+
+  // "full" and "thin": the payload
+  rooms?: Room[];               // "full": the rooms of the records; "thin": each room with a new record
+
+  // "full" only: the payload
+  matches?: {message_id: string, triggers: string[]}[];  // the triggers that each message matches
+  messages?: Message[];         // records, split by kind as in a history result (§4.3)
+  reactions?: ReactionSet[];
+  memberships?: Membership[];
+  joined?: Room[];              // changes to the account's rooms, as in room_update (§4.2.3)
+  left?: {room_id: string}[];
+  users?: User[];               // the users that the call refers to
+
+  // error calls only
+  errors?: ErrorReply[];        // error replies to the previous response
+}
+```
+
+Registration:
+
+- `signature_keys` lists the server's Ed25519 public keys, newest first. Each
+  key is `whpk_` and the base64 of its raw 32 bytes.
+- The server chooses an `endpoint_id` for each registration. It is unique
+  among the server's webhooks, is not reused, and stays the same when the
+  account registers the same `url` again.
+- After the `push_register` result of a new registration, the server MUST
+  verify the `url` with the
+  [endpoint verification](https://github.com/standard-webhooks/standard-webhooks/blob/main/spec/extensions/endpoint-verification.md)
+  of Standard Webhooks. The server does not call the `url` until a
+  verification of it passes.
+- The body of a verification is a `webhook` notification with only `server`
+  and `you`.
+- Servers SHOULD retry a verification that fails.
+- `state` is `"verifying"` until the first verification passes, or until the
+  server stops retrying it.
+- Registering again while `state` is `"verifying"` or `"failing"` starts a new
+  verification, which replaces one that the server is still retrying.
+
+Triggers:
+
+- A membership record that changes the account's own membership always
+  calls the webhook. The call lists the record's room in `rooms`. A `"full"`
+  call also lists the room in `joined` or `left`.
+
+Calls:
+
+- A call is an HTTPS POST of one `webhook` notification frame
+  ([§1](#1-transport--framing)), as `application/json`.
+- Servers call a webhook also while the account has a connection open.
+- A call carries only the fields that the class marks for its `mode`, or for
+  an error call.
+- With the `mode` `"full"`, a call carries the records that called the
+  webhook, in `log_id` order. One call MAY carry several.
+- With `"thin"`, `rooms` lists each room that has a record that called the
+  webhook, with only its `room_id` and `latest_log_id`
+  ([§4.2.1](#421-listing)). A thin call covers every record that was
+  committed before the server first sent it.
+- `matches` has an entry for each message that the call carries. Its
+  `triggers` lists every trigger that the message matches, also one that the
+  registration did not choose.
+- Servers SHOULD send each `reply_to` as a full snapshot
+  ([§3.5.4](#354-references)).
+- `users` SHOULD hold the complete current objects
+  ([§3.3.1](#331-user-objects)) of the users other than `you` that the call
+  refers to, each one time.
+- `since` is the `last_log_id` or `latest_log_id` of the latest earlier call
+  that carried either one, also if that call failed.
+- The server omits `since` when the server dropped records that called the
+  webhook after the call that `since` would refer to, such as for a limit or
+  after a restart.
+- When `since` is absent, or is past the account's last read position, the
+  account reads `history` from that position
+  ([§4.3.5](#435-replay-and-recovery)).
+- The account MAY sign in with `token` ([§3.2.1](#321-bearer-tokens)) until
+  `token_expires`. The token does not replace any existing long-lived tokens.
+- An `auth` with the call's `token` does not return a `token`. Servers SHOULD
+  close a connection that signed in with the call's `token` after
+  `token_expires`.
+- The call's `token` SHOULD allow at least `message`, `reactions`,
+  `activity`, `history`, and `room_leave` in the account's rooms and in the
+  rooms that the call lists in `rooms`. It SHOULD also allow `room_list` and
+  `me`.
+- The server signs each call and each verification with the Standard Webhooks
+  scheme `v2a` (Ed25519), and `endpoint_id` as the endpoint ID. While its
+  `signature_keys` change, it signs with each of them. As the
+  [Standard Webhooks specification](https://github.com/standard-webhooks/standard-webhooks/blob/main/spec/standard-webhooks.md)
+  states, neither `endpoint_id` nor `webhook-id` contains `.` (the signed
+  content joins them with `.`).
+- A retry of a call repeats the call's params and `webhook-id`. Each attempt
+  carries its own `attempt`, `token`, `token_expires`, and
+  `webhook-timestamp` (the time that the server sent it).
+
+Responses:
+
+- A call succeeds when the `url` answers 2xx. Any other outcome, such as no
+  answer in time, is a failure.
+- Servers SHOULD wait at least 30 seconds for the answer.
+- The body of a 2xx MAY hold frames, requests or notifications, one a line,
+  as on a byte-stream transport ([§1](#1-transport--framing)), regardless of
+  its `Content-Type`.
+- Servers MUST allow at least two frames in a response, and at least two for
+  each message that the call carries.
+- The server runs the frames in order as the account, up to the number that
+  it allows, and does not send results. It refuses each request past that
+  number.
+- The server skips a line that is not a frame.
+- The frames can do only what a call's `token` would allow, whether or not
+  the call carried one.
+- After it runs a response in which a request failed, or which held a
+  non-empty line that is not a frame, the server sends an error call: a
+  `webhook` call with only `server`, `you`, and `errors`.
+- `errors` holds the error replies ([§1.1](#11-envelope-and-replies)) to that
+  response: one with the request's `id` for each request that failed, also
+  one that the `token` did not allow or that was past the number allowed, and
+  one without `id` for each non-empty line that is not a frame.
+- The server does not retry an error call, and ignores its response.
+- The server MAY leave out errors from an error call, such as to limit its
+  size.
 
 ### 4.10 WebAuthn authentication
 
@@ -2738,7 +3085,7 @@ Keeps the `ext` that clients write on users, messages, and rooms, and merges it
 as below. `ext` is an object whose keys are extension names without the `ext:`
 prefix ([§4](#4-capabilities)), such as `irc`:
 
-```json
+```jsonc
 "ext": {"irc": {"network": "libera", "channel": "#ops", "nick": "ada_", "msgid": "a1b2c3"}}
 ```
 
@@ -2869,7 +3216,7 @@ server.
   user's address, get the token from the user or the client, and sign in to
   the other server as the user (mix-up).
 - Clients send `resource` for the server that they are connected to, never
-  one that a server names ([§4.12.2](#4122-signing-in)), and a server redeems
+  one that a server sends ([§4.12.2](#4122-signing-in)), and a server redeems
   only a code for its own origin ([§4.12.4](#4124-redemption)). So a server
   that points its `url` at another server's page gets no code that the other
   server would redeem. Servers on one host and port share an origin, so they
@@ -2993,10 +3340,21 @@ server.
   that it does not own.
 - `write_url` is a credential that expires ([§4.8.3](#483-writes)). So only
   the sender can write an upload.
-- Servers accept only `https` push endpoints that do not resolve to internal
-  addresses ([§4.9.1](#491-registration)). This prevents server-side request
-  forgery (SSRF) against the server's network.
-- Clients drop push payloads with an unknown `push_id` ([§4.9.3](#493-payload)).
+- The checks of [§4.9.1](#491-registration), at each connection and without
+  redirects, keep a URL that later resolves to, or redirects to, an internal
+  address out of the server's network (server-side request forgery, SSRF).
+- Servers verify a webhook's `url` before they call it
+  ([§4.9.4](#494-webhook)). A call carries private records and a bearer
+  token. So the server sends them, and the load of its calls, only to a URL
+  that answers for the account.
+- A call is signed for the account's own `endpoint_id`, with a timestamp
+  ([§4.9.4](#494-webhook)). So an account that checks the signature and the
+  timestamp knows that the call, `roles` included, comes from its server, and
+  is not an old call replayed.
+- A call's `token` expires, and the frames of a response can do only what a
+  call's `token` allows ([§4.9.4](#494-webhook)). So a `url` that changes
+  hands gains little.
+- Clients drop push payloads with an unknown `push_id` ([§4.9.3](#493-web-push)).
   So stale pushes for a removed account, and forged pushes to a known endpoint,
   show no notification.
 - Interactive clients ask the user before they connect to a server that the
@@ -3188,7 +3546,7 @@ the previous one rather than show both.
 
 ```jsonc
 // <-
-{"method": "server", "params": {"apron": 10, "capabilities": ["rooms"], "auth": ["webauthn", "token", "guest"]}}
+{"method": "server", "params": {"apron": 11, "capabilities": ["rooms"], "auth": ["webauthn", "token", "guest"]}}
 // <- before any auth
 {
   "method": "message", "params": {
@@ -3218,7 +3576,7 @@ connection, and the server returns the original result rather than posting twice
 {"method": "auth", "id": "c1", "params": {"scheme": "token", "token": "...", "agent": "deploy-hook/1.0"}}
 {"method": "message", "id": "deploy-7f3a", "params": {"room_id": "ops", "body": {"text": "Deployed v1.4.2"}}}
 // <-
-{"method": "server", "params": {"apron": 10, "capabilities": ["rooms"], "auth": ["token"]}}
+{"method": "server", "params": {"apron": 11, "capabilities": ["rooms"], "auth": ["token"]}}
 // <-
 {"id": "c1", "result": {"you": {"user_id": "deploy-bot", "name": "Deploy"}}}
 // <- then the bot closes the connection
@@ -3400,7 +3758,7 @@ aggregator that proxies backends. This envelope is outside the core protocol.
 A mux endpoint wraps every core frame in an envelope with an opaque
 connection ID:
 
-```json
+```jsonc
 {"conn_id": "b1", "frame": {"method": "message", "id": "c3", "params": {"room_id": "general", "body": {}}}}
 ```
 

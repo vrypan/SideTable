@@ -2,13 +2,13 @@
 
 The replay fixtures in `Packages/ApronCore/Tests/ApronCoreTests/Fixtures/replay/` are copied from [shazow/apron](https://github.com/shazow/apron), commit `24b36eaba4ea1c6910b16fe43cbb26faab104b77`. They are distributed under the MIT license, reproduced in that directory’s parent `LICENSE` file.
 
-`PROTOCOL.md` is an unmodified copy of the Apron specification at commit `74f999d60d85e6610b1ad4690f4ee056d8707773`, dedicated to the public domain under CC0-1.0 as stated in the document.
+`PROTOCOL.md` is an unmodified copy of the Apron specification at commit `29d93608df404229c980c7cf560cbc44facec2f9`, dedicated to the public domain under CC0-1.0 as stated in the document.
 
 The Apron protocol and the `apron-chat/apron-web` implementation informed the design. Application source in this repository is a Swift implementation; no Svelte components or upstream artwork are bundled.
 
 ## Apron extensions
 
-`EXTENSIONS.md` and the files in `extensions/` are unmodified copies from [shazow/apron](https://github.com/shazow/apron) at commit `74f999d60d85e6610b1ad4690f4ee056d8707773`. The repository's MIT license applies:
+`EXTENSIONS.md` and the files in `extensions/` are unmodified copies from [shazow/apron](https://github.com/shazow/apron) at commit `29d93608df404229c980c7cf560cbc44facec2f9`. The repository's MIT license applies:
 
 ```text
 MIT License
