@@ -24,6 +24,10 @@ Reviewed `74f999d6` to `29d93608`. The version is now 11. Its breaking changes a
 | Byte-stream transports skip empty lines (§1) | Not applicable: SideTable uses WebSocket only. |
 | TypeScript classes for errors, listings, memberships, history, and reactions; editorial changes | No behavior change. Upstream replay fixtures changed only their version fields; the checked-in fixtures stay at `24b36eab`. |
 
+### Read position across devices (§4.6)
+
+Servers may keep each user's latest `read_message_id` and send it to the user's connections, also after a listing. SideTable now uses its own cursor from another device: it moves the saved read position forward (never back), sets the room's unread count to the later messages from others that it holds, and closes delivered notifications for messages up to the cursor. It sends nothing in reply. Cursors that move back, repeat, or belong to other users change nothing here; other users' cursors remain read receipts. On servers that don't relay cursors, read state stays local, as before.
+
 ## OAuth sign-in, passkey page, and extensions (2026-11-28)
 
 Reviewed `687605b6` to `74f999d6`. The version stays 10, but v10 itself changed: external sign-in became an OAuth 2.1 profile, which current servers (apron-server-go, apron-server-cloudflare) require.

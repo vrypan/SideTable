@@ -1,5 +1,11 @@
 # Changelog
 
+## Unreleased
+
+### Added
+
+- Keep read state in step across devices. When you read a conversation in another Apron client or on another Mac, SideTable updates the room's unread count and Dock badge, and closes notifications for the messages you read. This works on servers that share your read position.
+
 ## 0.6.4 — 2026-12-03
 
 ### Added

@@ -860,6 +860,7 @@ func trimmedHistoryReloadsNewerReactionsAndRemovals(removed: Bool) async throws 
         case .incoming(let value): incoming.append(try #require(value.string("message_id")))
         case .avatarChanged(let value): avatars.append(value)
         case .token(let value, let account): tokens.append(value); #expect(account == "ada")
+        case .readCursor: break
         }
         if case .snapshot(let value) = event, value.phase == .disconnected { break }
     }
@@ -1315,4 +1316,28 @@ private func liveRoom(_ id: String, parent: String? = nil) -> JSONValue {
     _ = try await session.perform("test-barrier", params: [:])
     #expect(await session.snapshot().readReceipts["general"] == nil)
     await session.stop()
+}
+
+@Test func ownReadCursorsFromOtherDevicesBecomeEvents() async throws {
+    let socket = ScriptedTransport(capabilities: ["rooms", "activity"])
+    // A server that keeps cursors sends them after the listing (§4.6).
+    await socket.setListingNotifications([WireFrame(method: "activity", params: ["room_id": .string("general"), "from": .object(["user_id": .string("ada")]), "read_message_id": .string("150")])])
+    let session = ApronSession(transportFactory: { socket })
+    await session.start(); try await waitUntil(session, .signIn)
+    try await session.authenticate(scheme: "guest", fields: [:])
+    for (id, from) in [("201", "bob"), ("202", "ada"), ("203", "bob"), ("204", "bob")] {
+        await socket.push(WireFrame(method: "message", params: ["message_id": .string(id), "log_id": .string(id), "room_id": .string("general"),
+                                                                "from": .object(["user_id": .string(from)]), "body": .object(["text": .string("hi")])]))
+    }
+    await socket.push(WireFrame(method: "activity", params: ["room_id": .string("general"), "from": .object(["user_id": .string("bob")]), "read_message_id": .string("204")]))
+    await socket.push(WireFrame(method: "activity", params: ["room_id": .string("general"), "from": .object(["user_id": .string("ada")]), "read_message_id": .string("201")]))
+    _ = try await session.perform("test-barrier", params: [:])
+    await session.stop()
+    var cursors: [String] = [], counts: [Int] = []
+    for await event in session.events {
+        if case .readCursor(let room, let message, let unread) = event { #expect(room == "general"); cursors.append(message); counts.append(unread) }
+        if case .snapshot(let snapshot) = event, snapshot.phase == .disconnected { break }
+    }
+    #expect(cursors == ["150", "201"])
+    #expect(counts.last == 2) // 203 and 204; 202 is the user's own.
 }

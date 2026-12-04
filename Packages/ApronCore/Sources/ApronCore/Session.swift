@@ -430,6 +430,7 @@ public actor ApronSession {
         if frame.method == "pong" { awaitingPong = false; return }
         if frame.method == "activity", !bootstrap {
             if state.receiveReadReceipt(params) { publish() }
+            receiveOwnReadCursor(params)
             return
         }
         if bootstrap {
@@ -449,7 +450,7 @@ public actor ApronSession {
 
     private func applyLive(_ frame: WireFrame, notify: Bool = true) {
         let p = frame.params ?? [:]
-        if frame.method == "activity" { _ = state.receiveReadReceipt(p); return }
+        if frame.method == "activity" { _ = state.receiveReadReceipt(p); receiveOwnReadCursor(p); return }
         if frame.method == "status", let mute = p["mute"] {
             let scope = p.string("room_id") ?? ""
             if mute == .bool(true) { state.mutedUntil[scope] = .distantFuture }
@@ -497,6 +498,18 @@ public actor ApronSession {
             if notify, isNew, !p.bool("deleted"), p.string("message_id") == p.string("log_id"),
                p.object("from").string("user_id") != "~private" { output.yield(.incoming(p)) }
         }
+    }
+
+    /// Servers may send the user's own read cursor to every connection of the
+    /// user, including after a listing (§4.6). Other users' cursors are receipts.
+    private func receiveOwnReadCursor(_ p: JSONObject) {
+        guard let own = state.you.string("user_id"), p.object("from").string("user_id") == own,
+              let room = p.string("room_id"), let message = p.string("read_message_id"),
+              let cursor = LogID(message)?.value else { return }
+        let unread = state.store.timeline(room).filter {
+            ($0.logID("message_id") ?? 0) > cursor && $0.object("from").string("user_id") != own && !$0.bool("deleted")
+        }.count
+        output.yield(.readCursor(room: room, message: message, unread: unread))
     }
 
     private func automaticSignIn(scheme: String, params: JSONObject, epoch: UUID) async {

@@ -88,4 +88,8 @@ public enum SessionEvent: Sendable {
     case token(String, String)
     case incoming(JSONObject)
     case avatarChanged(String)
+    /// The signed-in user read `room` up to `message` elsewhere, such as on
+    /// another device (§4.6). `unread` counts the later messages from others
+    /// that the store held when the cursor arrived.
+    case readCursor(room: String, message: String, unread: Int)
 }

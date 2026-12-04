@@ -790,3 +790,25 @@ private actor HistoryTransport: ChatTransport {
     #expect(requests == 2)
     #expect(scroll.contentView.bounds.origin.y == 0)
 }
+
+@MainActor @Test func readCursorsFromOtherDevicesAdvanceMarkersAndUnread() throws {
+    let root = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString)
+    defer { try? FileManager.default.removeItem(at: root) }
+    let model = AppModel(storage: LocalStorage(directory: root))
+    model.notificationsEnabled = false
+    let server = sampleServer()
+    model.servers = [server]; model.selectedServer = server.id
+    let key = DraftKey(server: server.id, account: server.account, room: "general")
+    model.readMarkers[key] = "100"
+    server.unread["general"] = 5
+    model.readElsewhere(room: "general", message: "103", unread: 2, server: server)
+    #expect(model.readMarkers[key] == "103" && server.unread["general"] == 2)
+    // Cursors only move forward: an older or repeated cursor changes nothing.
+    model.readElsewhere(room: "general", message: "101", unread: 4, server: server)
+    model.readElsewhere(room: "general", message: "103", unread: 4, server: server)
+    #expect(model.readMarkers[key] == "103" && server.unread["general"] == 2)
+    // A conversation being read here keeps its zero count.
+    model.updateAttention(UUID(), server: server, room: "general", readingLatest: true)
+    model.readElsewhere(room: "general", message: "104", unread: 1, server: server)
+    #expect(model.readMarkers[key] == "104" && server.unread["general"] == 0)
+}

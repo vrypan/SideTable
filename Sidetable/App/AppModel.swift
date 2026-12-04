@@ -308,6 +308,27 @@ final class AppModel {
         let session = server.session
         Task { await session?.activity(room: room, fields: ["read_message_id": .string(message)]) }
     }
+    /// The server reported the user's own read cursor, such as from another
+    /// device. Only forward moves count, and nothing is sent back.
+    func readElsewhere(room: String, message: String, unread: Int, server: ServerModel) {
+        let key = key(server, room)
+        guard let cursor = UInt64(message), (readMarkers[key].flatMap(UInt64.init) ?? 0) < cursor else { return }
+        readMarkers[key] = message; scheduleStateSave()
+        if !attention.contains(key) { server.unread[room] = unread }
+        // Close the notifications for what was read (§4.9.3 asks the same of pushes).
+        guard !preview, notificationsEnabled else { return }
+        let prefix = "\(server.id)/\(server.account)/"
+        Task {
+            let center = UNUserNotificationCenter.current()
+            let read = await center.deliveredNotifications().compactMap { notification -> String? in
+                let request = notification.request
+                guard request.content.userInfo["room"] as? String == room, request.identifier.hasPrefix(prefix),
+                      let id = UInt64(request.identifier.dropFirst(prefix.count)), id <= cursor else { return nil }
+                return request.identifier
+            }
+            if !read.isEmpty { center.removeDeliveredNotifications(withIdentifiers: read) }
+        }
+    }
     func saveProfiles() {
         guard !preview else { return }
         do { try storage.write(servers.map(\.profile), to: "servers-v1.json") } catch { globalError = error.localizedDescription }
@@ -420,6 +441,7 @@ final class AppModel {
             } catch { server.error = "Could not save the session in Keychain: \(error.localizedDescription)" }
         case .avatarChanged(let source): server.avatars.invalidate(source: source)
         case .incoming(let message): self.incoming(message, server: server)
+        case .readCursor(let room, let message, let unread): self.readElsewhere(room: room, message: message, unread: unread, server: server)
         }
     }
     func receiveLink(_ url: URL) {
